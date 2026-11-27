@@ -1,0 +1,376 @@
+# ChiLam-Spaceport P7 管理员工作台及 AI 自动资讯采编系统计划
+
+> 状态：已批准，进入分阶段实施  
+> 制定日期：2026-11-27  
+> 默认时区：Asia/Hong_Kong  
+> 原则：安全优先、人工审核、增量扩展、可回滚、不得破坏现有数据
+
+## 1. 目标
+
+在现有 Chilam Is Here 网站上增加混合管理体系和 Local-first 自动资讯采编能力：
+
+```text
+公开来源
+  -> Windows News Radar Worker
+  -> 普通程序去重与 Ollama AI 分析
+  -> Agent API 提交候选草稿
+  -> 管理员工作台人工审核及修改
+  -> 批准并发布
+  -> 现有 NewsArticle / SocialPost / Interview 等正式模型
+```
+
+现有前台 Edit Mode 保留；新增 `/admin` 用于批量审核、来源配置、运行监控、通知和审计。
+
+## 2. 已确认产品决策
+
+| 决策 | 结论 |
+| --- | --- |
+| 安全修复顺序 | P7.1 必须先于后台和采集功能 |
+| 管理员会话 | 迁移到 HttpOnly Cookie，过渡期兼容 Bearer token |
+| 管理员身份 | 停用遗留 `Admin` 登录，统一使用 `User.role = ADMIN` |
+| 留言审核 | 不再直接 APPROVED，进入审核流程 |
+| 管理角色 | 第一版仅保留 ADMIN |
+| 第一版发布目标 | NewsArticle、SocialPost、Interview |
+| 审核操作 | UI 使用单一“批准并发布”；内部保留发布状态机 |
+| 默认时区 | Asia/Hong_Kong |
+| 通知 | 第一版仅站内通知 |
+| 正式内容更新建议 | 延后到 P7.8 以后 |
+| 来源核实 | 首批账号、RSS、API 权限由项目所有者确认 |
+| AI | 本地 Ollama，默认不调用付费云端 Provider |
+| Worker 部署 | 现有 Windows 电脑，不开放公网入口 |
+| R2 私有 Bucket | 不新增；候选文件优先留在本地 |
+| 未知图片授权 | 状态为 UNKNOWN，人工确认后才能上传正式 R2 |
+
+## 3. 当前环境基线
+
+2026-11-27 的只读检测结果：
+
+| 项目 | 结果 |
+| --- | --- |
+| GPU | NVIDIA GeForce RTX 4060 Ti 16GB |
+| NVIDIA Driver | 560.94，驱动报告 CUDA 12.6 |
+| CPU | Intel Core i7-14700KF，20 核 28 线程 |
+| 内存 | 63.84GB |
+| 系统 | Windows 11 专业版 64 位，10.0.26200 |
+| C 盘 | 199.06GB，总剩余约 13.91GB，不用于模型或缓存 |
+| D 盘 | 881.46GB，总剩余约 294.55GB |
+| 电源 | 接通交流电时不自动睡眠或休眠 |
+| Ollama | 未安装或未检测到 |
+| 独立 Node.js / pnpm | 未安装或未加入系统 PATH |
+| FFmpeg / Python / CUDA Toolkit | 未检测到有效安装 |
+
+计划数据目录：
+
+```text
+D:\ChiLamNewsRadar\
+  models\
+  data\radar.db
+  cache\assets\
+  logs\
+  backups\
+```
+
+软件安装、Windows 服务、模型下载及系统配置修改必须在对应阶段单独确认和验证。
+
+## 4. 安全基线
+
+P7.1 必须完成：
+
+1. 所有正式内容 POST、PUT、PATCH、DELETE 进行服务端权限验证。
+2. 修复留言和演出关系接口的未鉴权写入及删除。
+3. 将头像、留言图片、管理员媒体和候选素材拆分为不同上传用途。
+4. JWT 密钥缺失时 fail closed，管理员验证同时检查 `isActive`。
+5. 管理员使用 HttpOnly、Secure、SameSite Cookie；退出和密码修改可撤销会话。
+6. 所有公开列表、详情、搜索、相册和关系使用统一可见性规则。
+7. 关闭 Next Image 的本地 IP 访问能力。
+8. 增加请求 Schema、字段长度、文件类型、大小和频率限制。
+9. 候选素材不得在审核前创建正式 `Media`。
+
+## 5. 管理员工作台
+
+```text
+/admin                    概览和待办
+/admin/inbox              AI 待审核收件箱
+/admin/inbox/[id]         草稿编辑、素材和发布
+/admin/sources            来源配置
+/admin/runs               采集运行及错误
+/admin/import             JSON 导入和预检
+/admin/audit              操作审计
+/admin/notifications      站内通知
+```
+
+工作台由服务端管理员会话保护。桌面端使用高密度侧栏和分栏编辑，移动端使用抽屉导航及固定操作栏。所有指标来自数据库聚合，不使用长期模拟值。
+
+## 6. 审核与发布状态机
+
+```text
+PENDING -> IN_REVIEW -> NEEDS_REVISION -> APPROVED
+APPROVED -> PUBLISHING -> PUBLISHED
+审核节点可进入 REJECTED
+发布失败进入 PUBLISH_FAILED，可幂等重试
+```
+
+后台只显示“批准并发布”一个主操作。服务端仍区分审核通过、资产晋升、数据库发布和发布失败。
+
+发布要求：
+
+- 乐观锁 `version` 防止覆盖他人修改。
+- `IngestionPublication.draftId` 唯一约束防止重复发布。
+- 数据库事务创建正式内容、Tag、Media、ContentRelation 和发布记录。
+- R2 使用确定性对象 key 和持久化状态处理跨系统补偿。
+- 已有正式条目不得被 AI 自动覆盖。
+
+## 7. 数据模型
+
+计划新增：
+
+- `IngestionSource`：来源、平台、方法、关键词、间隔、验证及运行状态。
+- `IngestionRun`：执行时间、游标、成功/重复/失败数量和错误。
+- `IngestionDraft`：原始内容、AI 建议、人工内容、状态、版本和去重信息。
+- `IngestionDraftRevision`：AI 和管理员每次修改的完整快照。
+- `IngestionAsset`：来源 URL、本地/暂存状态、哈希、尺寸、版权和排序。
+- `IngestionPublication`：草稿与正式内容的一对一发布记录。
+- `IngestionAudit`：审核、修改、发布、拒绝和重试操作。
+- `AgentCredential`：可撤销、可轮换的机器凭证。
+- `AgentRequest`：幂等键、nonce、body hash 和请求状态。
+- `AdminNotification`：站内提醒。
+
+候选内容仅存在于 Ingestion 模型；审核前不进入正式内容表。
+
+## 8. Agent API
+
+```text
+GET  /api/agent/v1/config
+POST /api/agent/v1/runs
+POST /api/agent/v1/ingest
+POST /api/agent/v1/heartbeat
+GET  /api/agent/v1/commands
+POST /api/agent/v1/assets/{id}/complete
+POST /api/admin/ingestion/import
+```
+
+Agent 只能提交候选草稿、运行记录、心跳和已批准素材的晋升结果。不得发布、删除、修改正式内容或管理用户。
+
+协议必须包含 `schemaVersion`、专用凭证、时间戳、nonce、幂等键、请求限制、日志脱敏和防重放。外部 URL 不在 API 请求期间同步抓取。
+
+## 9. Windows News Radar Worker
+
+```text
+workers/news-radar/
+  src/adapters/
+  src/fetch/
+  src/normalize/
+  src/dedupe/
+  src/ai/
+  src/queue/
+  src/submission/
+  src/monitoring/
+  src/service/
+contracts/ingestion-v1.schema.json
+```
+
+SQLite 表：`source_state`、`fetch_job`、`ai_job`、`asset_job`、`dedupe_record`、`outbox`、`checkpoint`、`run_metric`、`dead_letter`。
+
+采用 WAL、事务领取任务、唯一约束和定期备份。Worker 只进行出站 HTTPS 请求。
+
+## 10. 本地 AI
+
+默认模型：`qwen3.5:4b`，处理文字和图片。  
+复杂文字备选：`qwen3:8b`。  
+初始上下文：4096 tokens。  
+执行方式：单模型、单任务推理。
+
+```text
+OLLAMA_HOST=127.0.0.1:11434
+OLLAMA_MODELS=D:\ChiLamNewsRadar\models
+OLLAMA_CONTEXT_LENGTH=4096
+OLLAMA_MAX_LOADED_MODELS=1
+OLLAMA_NUM_PARALLEL=1
+OLLAMA_NO_CLOUD=1
+```
+
+AI 负责相关性、摘要、分类、标签、独家识别、关联建议、事实不确定性和图片分类。
+
+普通程序负责 URL、external ID、日期格式、来源域名、SHA-256、SimHash、pHash、OpenCC 繁简转换及基础去重。
+
+AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。失败时最多重试两次，再按规则切换 `qwen3:8b` 或进入人工处理。AI 不得生成输入中不存在的来源、日期、采访内容或授权状态。
+
+云端 AI Provider 只保留关闭状态的接口，不自动回退或产生费用。
+
+## 11. 候选素材与 R2
+
+由于不新增私有 Bucket，候选文件默认留在本地 D 盘：
+
+1. Worker 保存候选文件并进行图片分析。
+2. 网站保存来源 URL、哈希、尺寸、分类和授权状态。
+3. 管理员通过来源 URL 或原文页面预览。
+4. “批准并发布”后创建一次性素材晋升任务。
+5. Worker 获取单对象、短时有效的正式 R2 presigned PUT。
+6. Worker 上传管理员确认可用的素材。
+7. 网站验证对象后完成正式数据库发布。
+
+`UNKNOWN` 素材不能自动晋升；管理员必须确认可用授权状态或选择合法嵌入。
+
+## 12. Windows 无人值守
+
+安装阶段必须验证 Ollama 和 Node Worker 在重启且无人登录时运行：
+
+- 以 Windows Service 或等效启动任务运行。
+- 使用低权限专用账号和受限目录 ACL。
+- Ollama 仅监听 loopback，不创建入站防火墙规则。
+- Worker 等待 Ollama health，使用指数退避。
+- 异常退出自动恢复，断网任务保留在 Outbox。
+- 重启后不重复提交或发布。
+
+必须通过真实重启测试，不以“已配置启动项”代替验收。
+
+## 13. 监控
+
+采集并上报：
+
+- GPU 显存、利用率、温度和功耗。
+- 模型加载、prompt/output token 和推理耗时。
+- 队列长度、最老任务年龄和 dead letter 数量。
+- 来源成功率、连续失败和访问受限状态。
+- Agent API 延迟、Outbox、Worker/Ollama 心跳。
+- C/D 盘剩余空间。
+
+初始警戒：D 盘低于 50GB 警告、20GB 暂停媒体下载；GPU 显存超过 90% 暂停新推理；来源连续失败三次报警；Worker 五分钟无心跳报警。
+
+## 14. faster-whisper 预留
+
+```text
+获准音视频
+  -> FFmpeg 提取音频
+  -> faster-whisper 粤语转录及时间戳
+  -> AI 标点和繁简转换
+  -> 人工校对
+  -> IngestionDraft
+  -> Interview
+```
+
+转录草稿不得直接覆盖正式 Interview。CUDA、cuDNN、Python 和模型版本在实施时单独验证。
+
+## 15. 阶段计划与验收门
+
+### P7.0 规划与环境
+
+- [x] 本地架构和安全审查
+- [x] 硬件及运行环境只读检测
+- [x] 产品决策确认
+- [x] P7 计划文档
+- [ ] 安装及模型基准方案审批
+
+### P7.1 安全修复
+
+- [ ] 正式写接口权限封闭
+- [ ] 上传用途隔离
+- [ ] 管理员 HttpOnly 会话
+- [ ] 停用遗留 Admin 登录
+- [ ] 公开可见性统一
+- [ ] SSRF、字段限制和限流基础
+- [ ] 安全回归测试
+
+验收门：游客和 USER 无法创建正式内容；隐藏内容不从任何公开入口泄露。
+
+### P7.2 管理员工作台
+
+- [ ] `/admin` 服务端权限保护
+- [ ] 后台布局和导航入口
+- [ ] 真实 Dashboard 指标
+- [ ] 桌面和移动端体验
+
+### P7.3 草稿审核
+
+- [ ] Ingestion Schema 和迁移
+- [ ] Inbox、筛选、批量操作
+- [ ] 草稿编辑器、版本和审计
+- [ ] 候选素材元数据
+
+### P7.4 幂等发布
+
+- [ ] NewsArticle / SocialPost / Interview 发布
+- [ ] Tag、ContentRelation、Media
+- [ ] 并发保护、失败状态和重试
+
+### P7.5 Agent 与本地 Worker
+
+- [ ] Agent API 和 JSON 导入
+- [ ] 共享 JSON Schema
+- [ ] SQLite 队列和 Outbox
+- [ ] Ollama Provider 和结构化输出
+- [ ] 心跳和指标
+
+### P7.6 自动采集
+
+- [ ] 经确认的 RSS/API 来源
+- [ ] SSRF 防护和合法网页监测
+- [ ] 24 小时增量和滚动七天补查
+- [ ] 来源失败和访问受限状态
+
+### P7.7 媒体和通知
+
+- [ ] 本地候选媒体缓存
+- [ ] 授权确认和正式 R2 晋升
+- [ ] S 级、失败和积压站内通知及日报
+
+### P7.8 回溯验收
+
+- [ ] 完整自然周和滚动七天测试
+- [ ] 覆盖率、分类、摘要和图片识别评估
+- [ ] Windows 重启及无人登录测试
+- [ ] 性能、清理、备份和恢复演练
+
+## 16. 测试策略
+
+- 单元测试：JWT、状态机、URL、去重、Schema、SSRF、字段锁定。
+- API 集成：游客、USER、ADMIN、Agent 权限矩阵。
+- 并发：重复发布、双人审核、失败重试和唯一约束。
+- 可见性：首页、列表、详情、搜索、相册、关系和时间线。
+- 媒体：类型欺骗、大小、对象归属、一次性上传和重复完成。
+- Worker：断网、崩溃、SQLite 恢复、Ollama 不可用和重启。
+- E2E：桌面与移动端审核和发布。
+- 每阶段运行最小测试；阶段合并运行 lint、format、类型检查、业务测试和 build。
+
+## 17. Git 策略
+
+- 文档、安全、Schema、后台、发布、Worker 和测试分别提交。
+- 提交前运行 `git status` 并检查 diff。
+- 阶段验收失败时不进入下一阶段。
+- 不 force push、不重写历史、不自动部署生产。
+- migration 只新增或保留数据，不运行 `prisma db seed`。
+
+建议提交节奏：
+
+```text
+docs: add P7 AI ingestion implementation plan
+fix(security): enforce admin write authorization
+fix(security): isolate upload purposes and visibility
+feat(admin): add protected admin workspace
+feat(ingestion): add draft review schema and inbox
+feat(ingestion): add idempotent publication workflow
+feat(agent): add versioned ingestion API and JSON import
+feat(radar): add local SQLite and Ollama worker
+feat(media): add approved asset promotion
+test(p7): add security and ingestion regression coverage
+```
+
+## 18. 回滚原则
+
+- 使用 `ADMIN_WORKBENCH_ENABLED`、`INGESTION_AGENT_ENABLED`、`INGESTION_PUBLISH_ENABLED` 功能开关。
+- 数据库采用 expand-contract；应用可回退但不删除草稿和审计表。
+- 发布失败保留状态和重试信息，不回滚为未审核。
+- R2 孤立对象经过宽限期和引用检查后再清理。
+- 保留现有 Edit Mode，P7 故障时仍可维护正式内容。
+
+## 19. 禁止事项
+
+- 不执行 `prisma db seed`。
+- 不清空、批量删除或重建现有数据库。
+- 不把生产密钥或 Agent secret 写入 Git。
+- 不让 Worker 直接连接生产数据库或持有管理员 JWT。
+- 不自动发布、删除或覆盖正式内容。
+- 不绕过登录、验证码、付费墙或平台访问控制。
+- 不自动搬运未确认授权的图片、视频、全文或杂志扫描。
+- 不公开 Ollama 端口。
+- 不将未经测试的阶段标记为完成。
