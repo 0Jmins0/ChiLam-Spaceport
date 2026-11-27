@@ -1378,12 +1378,13 @@
 - [x] 独立 Ingestion Schema、保留数据 migration SQL 和 Prisma Client
 - [x] AI 审核收件箱、筛选、分页、批量开始审核/延后/拒绝
 - [x] 草稿详情编辑、人工字段优先、乐观锁、版本快照和审计
+- [x] 集中审计页面按动作、操作者类型和时间分页追溯关键操作
 - [x] 候选素材授权、封面、排序、说明和审核状态管理
 - [x] NewsArticle、SocialPost、Interview 幂等事务发布
 - [x] Tag、ContentRelation、TimelineEvent 和已晋升 Media 关联
 - [x] 发布失败补偿、15 分钟超时认领恢复和重试
 - [x] P7 自动测试 28/28、TypeScript、增量 ESLint 通过
-- [ ] 候选文件正式 R2 晋升尚未实现，保留到 P7.7
+- [x] 管理员批准后的候选文件正式 R2 晋升、租约绑定和失败补偿
 - [ ] 完整 build 仍需独立测试数据库；本机缺少 `DATABASE_URL`
 
 ### 阶段 Git 记录补充
@@ -1402,7 +1403,7 @@
 - [x] Agent config/heartbeat 服务端端点、管理员健康展示及已验证来源下发
 - [x] 候选媒体本地安全缓存、签名命令、R2 晋升、租约绑定和正式 Media 校验
 - [x] S 级、官方、来源失败、积压、发布失败通知及手动日报
-- [ ] Worker 定时心跳、远程来源同步和无更新/失败运行上报，正在实施
+- [x] Worker 定时心跳、远程来源同步和成功/无更新/失败/访问受限运行上报
 - [ ] 合法来源候选媒体发现和图片分类接入
 
 ### P7 阶段 Git 记录补充
@@ -1422,11 +1423,13 @@
 - `2503747 fix(ingestion): isolate promotion idempotency`
 - `8371cb7 feat(worker): close RSS ingestion outbox loop`
 - `edf5637 feat(agent): publish verified feed configuration`
+- `a53f245 feat(worker): complete operations reporting loop`
+- `9016293 feat(admin): add ingestion audit timeline`
 
 ### 当前验证与下一步
 
-- [x] 根项目回归测试 59 项通过
-- [x] Worker 回归测试 46 项通过
+- [x] 根项目回归测试 60 项通过
+- [x] Worker 回归测试 55 项通过
 - [x] 根项目与 Worker TypeScript 通过
 - [x] P7 定向 ESLint、Prettier 和 diff check 通过
 - [x] Prisma format、validate、generate 通过，使用虚拟本地 URL，未连接数据库
@@ -1434,4 +1437,4 @@
 - [ ] Ollama 安装、模型下载、真实来源、一周回溯和 Windows 服务/重启验收待用户确认
 - [ ] additive migrations 尚未执行；生产数据库和部署均未操作
 
-下一步完成 Worker 运维上报，然后进入 P7.8 独立测试环境验收。Ollama 安装、模型下载和 Windows 服务配置仍需单独确认。
+下一步进入 P7.8 独立测试环境验收，并在用户确认后准备 Ollama、模型、真实来源和 Windows Service。合法来源媒体发现及图片 AI 分类仍需单独实现和验证。

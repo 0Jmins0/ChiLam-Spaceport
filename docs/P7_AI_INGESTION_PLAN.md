@@ -141,8 +141,7 @@ APPROVED -> PUBLISHING -> PUBLISHED
 
 ```text
 GET  /api/agent/v1/config
-POST /api/agent/v1/runs
-POST /api/agent/v1/ingest
+POST /api/agent/v1/ingest        草稿或仅运行记录
 POST /api/agent/v1/heartbeat
 GET  /api/agent/v1/commands
 POST /api/agent/v1/assets/{id}/complete
@@ -281,6 +280,7 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] 后台布局和导航入口
 - [x] 真实 Dashboard 指标
 - [x] 桌面和移动端响应式骨架
+- [x] 采集、审核、素材和发布集中审计时间线
 
 ### P7.3 草稿审核
 
@@ -305,7 +305,7 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] SQLite WAL 队列、幂等 Outbox、重试和 dead letter
 - [x] Ollama Provider、4096 context、结构化输出和单任务串行推理
 - [x] 服务端心跳模型/API、后台健康展示和 Worker 本地指标
-- [ ] Worker 定时心跳发送及远程运行配置同步（实施中）
+- [x] Worker 定时心跳发送、远程已验证来源同步及失效配置保留
 
 ### P7.6 自动采集
 
@@ -313,7 +313,7 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] RSS/Atom SSRF、DNS 固定、重定向复核和 XML 安全
 - [x] 可配置检查间隔、七天回溯窗口和断点去重
 - [x] RSS/Atom -> Ollama -> ingestion Outbox 闭环
-- [ ] 来源成功、无更新、失败和访问受限结果上报后台（实施中）
+- [x] 来源成功、无更新、失败和访问受限结果通过 Outbox 上报后台
 
 ### P7.7 媒体和通知
 
@@ -329,7 +329,7 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [ ] Windows 重启及无人登录测试
 - [ ] 性能、清理、备份和恢复演练
 
-当前实施记录（2026-11-27）：根项目回归测试 59 项通过，Worker 回归测试 46 项通过；根项目与 Worker TypeScript、P7 定向 ESLint、Prisma format/validate/generate 均通过。所有 Prisma 变更仅生成 additive migration 文件，未连接或迁移生产数据库。真实来源、真实 Ollama、Windows Service、重启无人登录、完整自然周回溯和媒体下载仍未执行。
+当前实施记录（2026-11-27）：根项目回归测试 60 项通过，Worker 回归测试 55 项通过；根项目与 Worker TypeScript、P7 定向 ESLint、Prettier、Prisma format/validate/generate 均通过。所有 Prisma 变更仅生成 additive migration 文件，未连接或迁移生产数据库。204/304 无更新以 `SUCCESS + 0` 计数写入运行记录；已禁用来源的残留任务不提交成功记录。真实来源、真实 Ollama、Windows Service、重启无人登录、完整自然周回溯和媒体下载仍未执行。
 
 ## 16. 测试策略
 
