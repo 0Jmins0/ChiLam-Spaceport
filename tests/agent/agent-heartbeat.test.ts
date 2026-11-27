@@ -94,5 +94,8 @@ test('runtime config endpoint is signed, scoped, and excludes secrets', () => {
   assert.match(route, /beginAgentRequest/);
   assert.match(config, /cloudProviderEnabled: false/);
   assert.match(config, /directPublicationAllowed: false/);
+  assert.match(config, /status: 'VERIFIED'/);
+  assert.match(config, /method: \{ in: \['RSS', 'ATOM'\] \}/);
+  assert.match(config, /feedUrl: \{ not: null \}/);
   assert.doesNotMatch(config, /secret|credential|masterKey/i);
 });

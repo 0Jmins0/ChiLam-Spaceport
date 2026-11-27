@@ -44,11 +44,13 @@ export async function GET(request: NextRequest) {
       request.nextUrl.pathname,
     );
     if (start.duplicate) {
+      const config = await getAgentRuntimeConfig();
       return NextResponse.json({
-        data: { requestId: start.requestId, duplicate: true, config: getAgentRuntimeConfig() },
+        data: { requestId: start.requestId, duplicate: true, config },
       });
     }
     requestId = start.requestId;
+    const config = await getAgentRuntimeConfig();
     await Promise.all([
       completeAgentRequest(requestId, 200),
       prisma.agentCredential.update({
@@ -57,7 +59,7 @@ export async function GET(request: NextRequest) {
       }),
     ]);
     return NextResponse.json({
-      data: { requestId, duplicate: false, config: getAgentRuntimeConfig() },
+      data: { requestId, duplicate: false, config },
     });
   } catch (error) {
     const status =

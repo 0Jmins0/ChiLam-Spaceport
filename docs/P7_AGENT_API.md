@@ -156,6 +156,6 @@ Key rotation adds a new versioned master key and increments `AGENT_CREDENTIAL_KE
 
 ## Runtime config and heartbeat
 
-`GET /api/agent/v1/config` requires the `config` scope and the same signed empty-body request headers. It returns only protocol versions, safe endpoint paths, size/count limits, Hong Kong timezone, heartbeat/poll recommendations, and the policy that cloud AI and direct publication are disabled. It never returns credentials, source secrets, or administrator settings.
+`GET /api/agent/v1/config` requires the `config` scope and the same signed empty-body request headers. It returns protocol versions, safe endpoint paths, size/count limits, Hong Kong timezone, heartbeat/poll recommendations, and the policy that cloud AI and direct publication are disabled. It also returns only administrator-verified, enabled RSS/Atom sources with public feed URLs; unverified, disabled, restricted, and non-feed sources are omitted. It never returns credentials, source secrets, or administrator-only notes.
 
 `POST /api/agent/v1/heartbeat` requires the `heartbeat` scope and schema version `heartbeat-v1`. The payload is field-whitelisted and bounded before one latest heartbeat row per credential is stored. It reports Worker identity/version, Ollama health and model, GPU utilization/memory/temperature, queue depth/failures, process uptime/memory, disk space, and one bounded error string. The administrator operations page treats a heartbeat older than five minutes as stale.
