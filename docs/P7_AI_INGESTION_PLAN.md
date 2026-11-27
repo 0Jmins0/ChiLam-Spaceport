@@ -294,30 +294,33 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] NewsArticle / SocialPost / Interview 发布
 - [x] Tag、ContentRelation 和已晋升 Media 关联
 - [x] 并发保护、失败状态、超时认领恢复和幂等重试
-- [ ] 候选文件正式 R2 晋升，保留至 P7.7
+- [x] 管理员批准后的候选文件正式 R2 晋升、租约绑定及失败补偿
 
 当前验收记录（2026-11-27）：P7 自动测试 28/28 通过，TypeScript 与 P7 增量 ESLint 通过。完整 ESLint 仍只有既有脚本 9 个 `no-explicit-any` 错误；生产构建完成 Prisma Client、Next.js 编译和 TypeScript 后，因本机无 `DATABASE_URL` 在页面数据收集阶段停止。未执行迁移或生产数据库操作。
 
 ### P7.5 Agent 与本地 Worker
 
-- [ ] Agent API 和 JSON 导入
-- [ ] 共享 JSON Schema
-- [ ] SQLite 队列和 Outbox
-- [ ] Ollama Provider 和结构化输出
-- [ ] 心跳和指标
+- [x] Agent API、机器凭证和管理员 JSON 导入
+- [x] 共享 ingestion v1 JSON Schema 和 AI 来源字段
+- [x] SQLite WAL 队列、幂等 Outbox、重试和 dead letter
+- [x] Ollama Provider、4096 context、结构化输出和单任务串行推理
+- [x] 服务端心跳模型/API、后台健康展示和 Worker 本地指标
+- [ ] Worker 定时心跳发送及远程运行配置同步（实施中）
 
 ### P7.6 自动采集
 
 - [ ] 经确认的 RSS/API 来源
-- [ ] SSRF 防护和合法网页监测
-- [ ] 24 小时增量和滚动七天补查
-- [ ] 来源失败和访问受限状态
+- [x] RSS/Atom SSRF、DNS 固定、重定向复核和 XML 安全
+- [x] 可配置检查间隔、七天回溯窗口和断点去重
+- [x] RSS/Atom -> Ollama -> ingestion Outbox 闭环
+- [ ] 来源成功、无更新、失败和访问受限结果上报后台（实施中）
 
 ### P7.7 媒体和通知
 
-- [ ] 本地候选媒体缓存
-- [ ] 授权确认和正式 R2 晋升
-- [ ] S 级、失败和积压站内通知及日报
+- [x] 本地候选媒体安全缓存边界和串行晋升执行器
+- [x] 授权确认、短时签名上传、R2 HEAD 校验和正式 Media 创建
+- [x] S 级、官方、失败、积压及发布失败站内通知与手动日报
+- [ ] 合法来源媒体发现、下载和图片 AI 分类接入
 
 ### P7.8 回溯验收
 
@@ -325,6 +328,8 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [ ] 覆盖率、分类、摘要和图片识别评估
 - [ ] Windows 重启及无人登录测试
 - [ ] 性能、清理、备份和恢复演练
+
+当前实施记录（2026-11-27）：根项目回归测试 59 项通过，Worker 回归测试 46 项通过；根项目与 Worker TypeScript、P7 定向 ESLint、Prisma format/validate/generate 均通过。所有 Prisma 变更仅生成 additive migration 文件，未连接或迁移生产数据库。真实来源、真实 Ollama、Windows Service、重启无人登录、完整自然周回溯和媒体下载仍未执行。
 
 ## 16. 测试策略
 

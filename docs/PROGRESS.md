@@ -1392,6 +1392,46 @@
 - `772044e feat(agent): define signed ingestion v1 contract`
 - `d6ed1f9 feat(admin): add protected operations workbench`
 
-### 当前下一步
+### P7.5-P7.7 Agent、Worker、媒体与通知
 
-进入 P7.5 Agent 接收 API、管理员 JSON 导入和 Windows News Radar Worker。Ollama 安装、模型下载和 Windows 服务配置仍需单独确认。
+- [x] HMAC Agent v1、AES-GCM 机器凭证、防重放、幂等键和限流
+- [x] 管理员 JSON 导入、共享 Schema 及 AI 建议来源字段
+- [x] SQLite WAL 队列、Outbox、dead letter、断点和基础去重
+- [x] Ollama localhost Provider、结构化 JSON、单任务串行和文本模型回退
+- [x] RSS/Atom 安全采集、ETag/Last-Modified、七天窗口及 AI 草稿闭环
+- [x] Agent config/heartbeat 服务端端点、管理员健康展示及已验证来源下发
+- [x] 候选媒体本地安全缓存、签名命令、R2 晋升、租约绑定和正式 Media 校验
+- [x] S 级、官方、来源失败、积压、发布失败通知及手动日报
+- [ ] Worker 定时心跳、远程来源同步和无更新/失败运行上报，正在实施
+- [ ] 合法来源候选媒体发现和图片分类接入
+
+### P7 阶段 Git 记录补充
+
+- `cbabe20 feat(ingestion): add review and idempotent publishing`
+- `56304da feat(worker): add local News Radar runtime`
+- `880962c feat(agent): add secure draft ingestion gateway`
+- `67dc09c feat(worker): add secure RSS Atom ingestion`
+- `ae4b993 feat(admin): add notification center`
+- `544aa5e feat(ingestion): add approved media promotion`
+- `260f9c1 feat(admin): connect ingestion notifications`
+- `acffa84 feat(agent): add worker health heartbeat`
+- `2b7972a feat(worker): execute approved asset promotions`
+- `c2d852e feat(agent): preserve local AI provenance`
+- `69abcf5 fix(ingestion): bind asset completion to lease`
+- `5a7bd71 feat(agent): expose safe runtime configuration`
+- `2503747 fix(ingestion): isolate promotion idempotency`
+- `8371cb7 feat(worker): close RSS ingestion outbox loop`
+- `edf5637 feat(agent): publish verified feed configuration`
+
+### 当前验证与下一步
+
+- [x] 根项目回归测试 59 项通过
+- [x] Worker 回归测试 46 项通过
+- [x] 根项目与 Worker TypeScript 通过
+- [x] P7 定向 ESLint、Prettier 和 diff check 通过
+- [x] Prisma format、validate、generate 通过，使用虚拟本地 URL，未连接数据库
+- [ ] 完整 build 仍需独立测试数据库；不得使用生产凭证代替
+- [ ] Ollama 安装、模型下载、真实来源、一周回溯和 Windows 服务/重启验收待用户确认
+- [ ] additive migrations 尚未执行；生产数据库和部署均未操作
+
+下一步完成 Worker 运维上报，然后进入 P7.8 独立测试环境验收。Ollama 安装、模型下载和 Windows 服务配置仍需单独确认。
