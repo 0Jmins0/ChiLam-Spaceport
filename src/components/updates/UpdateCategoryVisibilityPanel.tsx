@@ -12,24 +12,24 @@ type CategoryState = {
 };
 
 export function UpdateCategoryVisibilityPanel() {
-  const { editMode, adminToken } = useEditMode();
+  const { editMode, isAdmin } = useEditMode();
   const [categories, setCategories] = useState<CategoryState[]>([]);
   const [loadingSlug, setLoadingSlug] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!editMode || !adminToken) return;
+    if (!editMode || !isAdmin) return;
 
     fetch('/api/admin/updates/categories', {
-      headers: { Authorization: `Bearer ${adminToken}` },
+      credentials: 'include',
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((payload) => {
         if (payload?.data) setCategories(payload.data);
       })
       .catch(() => undefined);
-  }, [editMode, adminToken]);
+  }, [editMode, isAdmin]);
 
-  if (!editMode || !adminToken) return null;
+  if (!editMode || !isAdmin) return null;
 
   const toggle = async (category: CategoryState) => {
     const next = !category.isVisible;
@@ -38,9 +38,9 @@ export function UpdateCategoryVisibilityPanel() {
     try {
       const res = await fetch('/api/admin/updates/categories', {
         method: 'PATCH',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({ slug: category.slug, isVisible: next }),
       });

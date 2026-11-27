@@ -63,18 +63,13 @@ export const ImageUploader = forwardRef<ImageUploaderRef, ImageUploaderProps>(
         setState('uploading');
 
         try {
-          const token = localStorage.getItem('user_token');
-          if (!token) {
-            throw new Error('请先登录');
-          }
-
           const formData = new FormData();
           formData.append('file', file);
           formData.append('purpose', 'guestbook');
 
           const res = await fetch('/api/upload', {
             method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
+            credentials: 'include',
             body: formData,
           });
 

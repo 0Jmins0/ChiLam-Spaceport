@@ -57,15 +57,13 @@ export function SettingsForm({ user }: SettingsFormProps) {
     setProfileError('');
 
     try {
-      const token = localStorage.getItem('user_token');
-
       // 上传文件
       const formData = new FormData();
       formData.append('file', file);
       formData.append('purpose', 'avatar');
       const uploadRes = await fetch('/api/upload', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
         body: formData,
       });
 
@@ -80,9 +78,9 @@ export function SettingsForm({ user }: SettingsFormProps) {
       // 更新个人资料
       const profileRes = await fetch('/api/user/profile', {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ avatar: avatarUrl }),
       });
@@ -120,12 +118,11 @@ export function SettingsForm({ user }: SettingsFormProps) {
     setProfileMsg('');
 
     try {
-      const token = localStorage.getItem('user_token');
       const res = await fetch('/api/user/profile', {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ displayName: trimmed }),
       });
@@ -166,12 +163,11 @@ export function SettingsForm({ user }: SettingsFormProps) {
     setSavingPassword(true);
 
     try {
-      const token = localStorage.getItem('user_token');
       const res = await fetch('/api/user/password', {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ oldPassword, newPassword }),
       });

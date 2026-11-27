@@ -17,10 +17,9 @@ export function GalleryGrid({ items }: GalleryGridProps) {
 
   const handleDelete = async (id: string) => {
     try {
-      const token = localStorage.getItem('user_token');
       const res = await fetch(`/api/gallery/${id}`, {
         method: 'DELETE',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'include',
       });
       if (res.ok) {
         router.refresh();

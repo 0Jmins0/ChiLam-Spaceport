@@ -70,7 +70,7 @@ export async function PUT(request: NextRequest) {
       username: updatedUser.username,
       authVersion: updatedUser.authVersion,
     });
-    const response = NextResponse.json({ data: { success: true, token } });
+    const response = NextResponse.json({ data: { success: true } });
     setUserSessionCookie(response, token);
     return response;
   } catch (error) {

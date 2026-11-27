@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { MediaCategory, MediaType } from '@/generated/prisma/client';
 import { prisma } from '@/lib/db';
-import { authenticateUpload, isUploadAuthError } from '../upload-auth';
+import { authenticateUploadActor, authorizeUploadPurpose, isUploadAuthError } from '../upload-auth';
 import {
-  hasImageSignature,
+  hasAllowedFileSignature,
   isPurposeUploadUrl,
+  MAX_UPLOAD_JSON_REQUEST_BYTES,
   parseUploadPurpose,
+  validateRequestContentLength,
   validateUploadFile,
-  type UploadPurpose,
 } from '../upload-policy';
 
 export const dynamic = 'force-dynamic';
@@ -61,7 +62,6 @@ async function findRecord(model: string, id: string) {
 }
 
 async function verifyUploadedObject(
-  purpose: UploadPurpose,
   url: string,
   mimeType: string,
   size: number,
@@ -79,17 +79,20 @@ async function verifyUploadedObject(
     return '上传对象类型与确认请求不一致';
   }
 
-  if (purpose !== 'admin-content') {
-    const signatureResponse = await fetch(url, {
-      headers: { Range: 'bytes=0-15' },
-      cache: 'no-store',
-    });
-    if (!signatureResponse.ok) return '无法验证上传图片内容';
+  const signatureResponse = await fetch(url, {
+    headers: { Range: 'bytes=0-63' },
+    cache: 'no-store',
+  });
+  if (signatureResponse.status !== 206) return '无法验证上传文件内容';
 
-    const bytes = new Uint8Array(await signatureResponse.arrayBuffer());
-    if (!hasImageSignature(mimeType, bytes)) {
-      return '文件内容与图片类型不一致';
-    }
+  const signatureLength = Number(signatureResponse.headers.get('content-length'));
+  if (!Number.isInteger(signatureLength) || signatureLength < 1 || signatureLength > 64) {
+    return '上传文件签名响应无效';
+  }
+
+  const bytes = new Uint8Array(await signatureResponse.arrayBuffer());
+  if (!hasAllowedFileSignature(mimeType, bytes)) {
+    return '文件内容与声明类型不一致';
   }
 
   return null;
@@ -97,6 +100,17 @@ async function verifyUploadedObject(
 
 export async function POST(request: NextRequest) {
   try {
+    const actor = await authenticateUploadActor(request);
+    if (isUploadAuthError(actor)) return actor;
+
+    const requestSizeError = validateRequestContentLength(
+      request.headers.get('content-length'),
+      MAX_UPLOAD_JSON_REQUEST_BYTES,
+    );
+    if (requestSizeError) {
+      return NextResponse.json({ error: requestSizeError }, { status: 413 });
+    }
+
     const body = await request.json();
     const purpose = parseUploadPurpose(body.purpose);
     if (!purpose) {
@@ -106,8 +120,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const actor = await authenticateUpload(request, purpose);
-    if (isUploadAuthError(actor)) return actor;
+    const authorizationError = authorizeUploadPurpose(actor, purpose);
+    if (authorizationError) return authorizationError;
 
     const { key, url, filename, mimeType, size, target, targetId, relation } = body;
     if (
@@ -128,10 +142,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (!isPurposeUploadUrl(url, key, purpose, actor.id)) {
-      return NextResponse.json(
-        { error: 'key、url、purpose 与当前用户不一致' },
-        { status: 400 },
-      );
+      return NextResponse.json({ error: 'key、url、purpose 与当前用户不一致' }, { status: 400 });
     }
 
     const wantsBind = Boolean(target || targetId || relation);
@@ -141,9 +152,7 @@ export async function POST(request: NextRequest) {
 
     if (
       wantsBind &&
-      (typeof target !== 'string' ||
-        typeof targetId !== 'string' ||
-        typeof relation !== 'string')
+      (typeof target !== 'string' || typeof targetId !== 'string' || typeof relation !== 'string')
     ) {
       return NextResponse.json(
         { error: 'target、targetId、relation 必须同时提供' },
@@ -172,7 +181,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const objectError = await verifyUploadedObject(purpose, url, mimeType, size);
+    const objectError = await verifyUploadedObject(url, mimeType, size);
     if (objectError) {
       return NextResponse.json({ error: objectError }, { status: 400 });
     }

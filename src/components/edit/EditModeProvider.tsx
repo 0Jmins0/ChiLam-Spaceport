@@ -19,7 +19,6 @@ import type {
 
 interface EditModeContextType {
   isAdmin: boolean;
-  adminToken: string | null;
   editMode: boolean;
   sessionId: string | null;
   hasChanges: boolean;
@@ -94,12 +93,6 @@ export function EditModeProvider({ children }: { children: ReactNode }) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isAdmin = user?.role === 'ADMIN';
-  // Use user_token for admin API calls
-  const adminToken = isAdmin
-    ? typeof window !== 'undefined'
-      ? localStorage.getItem('user_token')
-      : null
-    : null;
 
   const ensureSessionId = useCallback(() => {
     if (sessionId) return sessionId;
@@ -212,7 +205,7 @@ export function EditModeProvider({ children }: { children: ReactNode }) {
       return { success: true };
     }
 
-    if (!adminToken) {
+    if (!isAdmin) {
       const error = '缺少管理员登录凭证';
       setSaveStatus('error');
       setErrorMessage(error);
@@ -239,9 +232,9 @@ export function EditModeProvider({ children }: { children: ReactNode }) {
     try {
       const response = await fetch('/api/admin/edit/commit', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify(payload),
       });
@@ -263,8 +256,8 @@ export function EditModeProvider({ children }: { children: ReactNode }) {
       return { success: false, error: message };
     }
   }, [
-    adminToken,
     ensureSessionId,
+    isAdmin,
     pendingOperations,
     resetSession,
     router,
@@ -288,7 +281,7 @@ export function EditModeProvider({ children }: { children: ReactNode }) {
       return { success: true };
     }
 
-    if (!adminToken) {
+    if (!isAdmin) {
       const error = '缺少管理员登录凭证';
       setSaveStatus('error');
       setErrorMessage(error);
@@ -305,9 +298,9 @@ export function EditModeProvider({ children }: { children: ReactNode }) {
     try {
       const response = await fetch('/api/admin/edit/uploads/cleanup', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify(payload),
       });
@@ -327,7 +320,7 @@ export function EditModeProvider({ children }: { children: ReactNode }) {
       setErrorMessage(message);
       return { success: false, error: message };
     }
-  }, [adminToken, pendingOperations, resetSession, saveStatus, sessionId]);
+  }, [isAdmin, pendingOperations, resetSession, saveStatus, sessionId]);
 
   const toggleEditMode = useCallback(async () => {
     if (!isAdmin) {
@@ -355,7 +348,6 @@ export function EditModeProvider({ children }: { children: ReactNode }) {
     <EditModeContext.Provider
       value={{
         isAdmin,
-        adminToken,
         editMode,
         sessionId,
         hasChanges,

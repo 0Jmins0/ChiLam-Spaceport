@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/cn';
-import { useEditMode } from '@/components/edit/EditModeProvider';
 
 interface CreateEntryModalProps {
   open: boolean;
@@ -247,7 +246,6 @@ export function CreateEntryModal({
   defaultValues,
 }: CreateEntryModalProps) {
   const router = useRouter();
-  const { adminToken } = useEditMode();
   const [formData, setFormData] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -316,9 +314,9 @@ export function CreateEntryModal({
     try {
       const res = await fetch(API_ROUTES[entityType], {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
         },
         body: JSON.stringify(body),
       });

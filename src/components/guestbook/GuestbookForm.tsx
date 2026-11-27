@@ -37,8 +37,7 @@ export function GuestbookForm() {
     e.preventDefault();
     if (!content.trim()) return;
 
-    const token = localStorage.getItem('user_token');
-    if (!token) {
+    if (!user) {
       openLogin();
       return;
     }
@@ -65,9 +64,9 @@ export function GuestbookForm() {
 
       const res = await fetch('/api/messages', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(body),
       });

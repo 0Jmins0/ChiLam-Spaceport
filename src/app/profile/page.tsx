@@ -28,9 +28,8 @@ export default function ProfilePage() {
 
     async function fetchProfile() {
       try {
-        const token = localStorage.getItem('user_token');
         const res = await fetch('/api/user/profile', {
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: 'include',
         });
         if (!res.ok) {
           const data = await res.json();

@@ -32,12 +32,9 @@ export function GuestbookCardActions({ message }: GuestbookCardActionsProps) {
 
     setDeleting(true);
     try {
-      const token = localStorage.getItem('user_token');
       const res = await fetch(`/api/user/messages/${message.id}`, {
         method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        credentials: 'include',
       });
 
       if (!res.ok) {

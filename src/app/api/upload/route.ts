@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { MediaCategory, MediaType } from '@/generated/prisma/client';
 import { prisma } from '@/lib/db';
 import { deleteFile, getPresignedUploadUrlForKey } from '@/lib/r2';
-import { authenticateUpload, isUploadAuthError } from './upload-auth';
+import { authenticateUploadActor, authorizeUploadPurpose, isUploadAuthError } from './upload-auth';
 import {
   createPurposeUploadKey,
-  hasImageSignature,
+  hasAllowedFileSignature,
+  MAX_DIRECT_UPLOAD_REQUEST_BYTES,
   parseUploadPurpose,
+  validateRequestContentLength,
   validateUploadFile,
 } from './upload-policy';
 
@@ -64,6 +66,17 @@ export async function POST(request: NextRequest) {
   let uploadedKey: string | null = null;
 
   try {
+    const actor = await authenticateUploadActor(request);
+    if (isUploadAuthError(actor)) return actor;
+
+    const requestSizeError = validateRequestContentLength(
+      request.headers.get('content-length'),
+      MAX_DIRECT_UPLOAD_REQUEST_BYTES,
+    );
+    if (requestSizeError) {
+      return NextResponse.json({ error: requestSizeError }, { status: 413 });
+    }
+
     const formData = await request.formData();
     const purpose = parseUploadPurpose(formData.get('purpose'));
     if (!purpose) {
@@ -73,8 +86,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const actor = await authenticateUpload(request, purpose);
-    if (isUploadAuthError(actor)) return actor;
+    const authorizationError = authorizeUploadPurpose(actor, purpose);
+    if (authorizationError) return authorizationError;
 
     const file = formData.get('file');
     if (!(file instanceof File)) {
@@ -97,9 +110,7 @@ export async function POST(request: NextRequest) {
 
     if (
       wantsBind &&
-      (typeof target !== 'string' ||
-        typeof targetId !== 'string' ||
-        typeof relation !== 'string')
+      (typeof target !== 'string' || typeof targetId !== 'string' || typeof relation !== 'string')
     ) {
       return NextResponse.json(
         { error: 'target、targetId、relation 必须同时提供' },
@@ -130,8 +141,8 @@ export async function POST(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    if (purpose !== 'admin-content' && !hasImageSignature(file.type, buffer)) {
-      return NextResponse.json({ error: '文件内容与图片类型不一致' }, { status: 400 });
+    if (!hasAllowedFileSignature(file.type, buffer)) {
+      return NextResponse.json({ error: '文件内容与声明类型不一致' }, { status: 400 });
     }
 
     const key = createPurposeUploadKey(purpose, actor.id, file.name);
@@ -176,8 +187,7 @@ export async function POST(request: NextRequest) {
         purpose === 'admin-content'
           ? (formData.get('thumbnailUrl') as string | null) || undefined
           : undefined,
-      width:
-        purpose === 'admin-content' && Number.isFinite(width) && width > 0 ? width : undefined,
+      width: purpose === 'admin-content' && Number.isFinite(width) && width > 0 ? width : undefined,
       height:
         purpose === 'admin-content' && Number.isFinite(height) && height > 0 ? height : undefined,
       duration:

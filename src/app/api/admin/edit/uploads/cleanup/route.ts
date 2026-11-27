@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteFiles, isAdminEditTempKey } from '@/lib/r2';
+import { deletePrivateFiles, isAdminEditTempKey } from '@/lib/r2';
 import { verifyAdmin } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await deleteFiles(keys);
+    await deletePrivateFiles(keys);
 
     return NextResponse.json({
       success: true,

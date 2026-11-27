@@ -57,12 +57,11 @@ export function CreateCollectionModal({ isOpen, onClose }: CreateCollectionModal
     setLoading(true);
     setError('');
     try {
-      const token = localStorage.getItem('user_token');
       const res = await fetch('/api/gallery/collections', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           title: title.trim(),

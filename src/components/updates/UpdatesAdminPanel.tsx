@@ -39,7 +39,7 @@ function getSubtitle(type: UpdateType, item: AdminItem) {
 }
 
 export function UpdatesAdminPanel({ currentTab }: { currentTab: string }) {
-  const { editMode, adminToken } = useEditMode();
+  const { editMode, isAdmin } = useEditMode();
   const type: UpdateType = useMemo(() => {
     if (currentTab === 'news') return 'news';
     if (currentTab === 'sighting') return 'sighting';
@@ -49,14 +49,14 @@ export function UpdatesAdminPanel({ currentTab }: { currentTab: string }) {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!editMode || !adminToken) return;
+    if (!editMode || !isAdmin) return;
 
     let cancelled = false;
     async function loadItems() {
       setLoading(true);
       try {
         const res = await fetch(`/api/admin/updates/items?type=${type}`, {
-          headers: { Authorization: `Bearer ${adminToken}` },
+          credentials: 'include',
         });
         const payload = res.ok ? await res.json() : null;
         if (!cancelled) setItems(payload?.data ?? []);
@@ -70,9 +70,9 @@ export function UpdatesAdminPanel({ currentTab }: { currentTab: string }) {
     return () => {
       cancelled = true;
     };
-  }, [editMode, adminToken, type]);
+  }, [editMode, isAdmin, type]);
 
-  if (!editMode || !adminToken) return null;
+  if (!editMode || !isAdmin) return null;
 
   return (
     <section className="mb-8 border border-border-gold bg-bg-dark/60 p-4">

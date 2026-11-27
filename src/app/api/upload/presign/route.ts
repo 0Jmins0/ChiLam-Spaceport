@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPresignedUploadUrlForKey } from '@/lib/r2';
-import { authenticateUpload, isUploadAuthError } from '../upload-auth';
+import { authenticateUploadActor, authorizeUploadPurpose, isUploadAuthError } from '../upload-auth';
 import {
   createPurposeUploadKey,
+  MAX_UPLOAD_JSON_REQUEST_BYTES,
   parseUploadPurpose,
+  validateRequestContentLength,
   validateUploadFile,
 } from '../upload-policy';
 
@@ -11,6 +13,17 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   try {
+    const actor = await authenticateUploadActor(request);
+    if (isUploadAuthError(actor)) return actor;
+
+    const requestSizeError = validateRequestContentLength(
+      request.headers.get('content-length'),
+      MAX_UPLOAD_JSON_REQUEST_BYTES,
+    );
+    if (requestSizeError) {
+      return NextResponse.json({ error: requestSizeError }, { status: 413 });
+    }
+
     const body = await request.json();
     const purpose = parseUploadPurpose(body.purpose);
     if (!purpose) {
@@ -20,8 +33,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const actor = await authenticateUpload(request, purpose);
-    if (isUploadAuthError(actor)) return actor;
+    const authorizationError = authorizeUploadPurpose(actor, purpose);
+    if (authorizationError) return authorizationError;
 
     const { filename, mimeType, fileSize } = body;
     if (typeof filename !== 'string' || !filename.trim()) {

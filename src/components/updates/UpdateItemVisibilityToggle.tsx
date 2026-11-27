@@ -17,21 +17,21 @@ export function UpdateItemVisibilityToggle({
   isVisible,
   onChange,
 }: UpdateItemVisibilityToggleProps) {
-  const { adminToken } = useEditMode();
+  const { isAdmin } = useEditMode();
   const [visible, setVisible] = useState(isVisible);
   const [loading, setLoading] = useState(false);
 
   const toggle = async () => {
-    if (loading || !adminToken) return;
+    if (loading || !isAdmin) return;
     const next = !visible;
     setLoading(true);
 
     try {
       const res = await fetch('/api/admin/updates/items', {
         method: 'PATCH',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({ type, id, isVisible: next }),
       });

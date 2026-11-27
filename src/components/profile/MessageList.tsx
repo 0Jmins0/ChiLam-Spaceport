@@ -41,9 +41,8 @@ export function MessageList() {
     setLoading(true);
     setError('');
     try {
-      const token = localStorage.getItem('user_token');
       const res = await fetch(`/api/user/messages?page=${p}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
       });
       if (!res.ok) {
         const data = await res.json();
@@ -68,10 +67,9 @@ export function MessageList() {
     if (!window.confirm('确定要删除这条留言吗？删除后无法恢复。')) return;
 
     try {
-      const token = localStorage.getItem('user_token');
       const res = await fetch(`/api/user/messages/${id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
       });
       if (!res.ok) {
         const data = await res.json();

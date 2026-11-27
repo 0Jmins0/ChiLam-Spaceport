@@ -3,6 +3,7 @@ import {
   PutObjectCommand,
   DeleteObjectCommand,
   CopyObjectCommand,
+  GetObjectCommand,
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -15,6 +16,10 @@ function getEnv(key: string): string {
 
 function getBucketName(): string {
   return getEnv('R2_BUCKET_NAME');
+}
+
+function getPrivateBucketName(): string {
+  return getEnv('R2_PRIVATE_BUCKET_NAME');
 }
 
 function getR2Client() {
@@ -204,6 +209,21 @@ export async function deleteFiles(keys: Array<string | null | undefined>): Promi
   );
 }
 
+export async function deletePrivateFile(key: string): Promise<void> {
+  await getR2Client().send(
+    new DeleteObjectCommand({
+      Bucket: getPrivateBucketName(),
+      Key: key,
+    }),
+  );
+}
+
+export async function deletePrivateFiles(keys: Array<string | null | undefined>): Promise<void> {
+  await Promise.all(
+    keys.filter((key): key is string => Boolean(key)).map((key) => deletePrivateFile(key)),
+  );
+}
+
 export async function copyFile(
   sourceKey: string,
   targetKey: string,
@@ -211,7 +231,25 @@ export async function copyFile(
   await getR2Client().send(
     new CopyObjectCommand({
       Bucket: getBucketName(),
-      CopySource: encodeURI(`${getBucketName()}/${sourceKey}`),
+      CopySource: encodeURI(`/${getBucketName()}/${sourceKey}`),
+      Key: targetKey,
+    }),
+  );
+
+  return {
+    key: targetKey,
+    url: getPublicUrl(targetKey),
+  };
+}
+
+export async function copyPrivateFileToPublic(
+  sourceKey: string,
+  targetKey: string,
+): Promise<{ key: string; url: string }> {
+  await getR2Client().send(
+    new CopyObjectCommand({
+      Bucket: getBucketName(),
+      CopySource: encodeURI(`/${getPrivateBucketName()}/${sourceKey}`),
       Key: targetKey,
     }),
   );
@@ -231,9 +269,14 @@ export async function getPresignedAdminEditUploadUrl(
   const key = generateTempKey(sessionId, uploadId, originalFilename);
 
   const command = new PutObjectCommand({
-    Bucket: getBucketName(),
+    Bucket: getPrivateBucketName(),
     Key: key,
     ContentType: mimeType,
+  });
+
+  const previewCommand = new GetObjectCommand({
+    Bucket: getPrivateBucketName(),
+    Key: key,
   });
 
   const uploadUrl = await getSignedUrl(getR2Client(), command, { expiresIn: 3600 });
@@ -241,7 +284,9 @@ export async function getPresignedAdminEditUploadUrl(
   return {
     key,
     uploadUrl,
-    publicUrl: getPublicUrl(key),
+    // Kept as publicUrl for the current client contract; this is a short-lived
+    // signed URL for a private object, not a public bucket URL.
+    publicUrl: await getSignedUrl(getR2Client(), previewCommand, { expiresIn: 900 }),
   };
 }
 

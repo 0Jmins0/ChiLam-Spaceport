@@ -48,16 +48,12 @@ function isMediaRemoveOperation(
   return operation.type === 'media_remove';
 }
 
-async function uploadFileToTempR2(
-  file: File,
-  sessionId: string,
-  adminToken?: string | null,
-): Promise<UploadResult> {
+async function uploadFileToTempR2(file: File, sessionId: string): Promise<UploadResult> {
   const presignRes = await fetch('/api/admin/edit/uploads/presign', {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
     },
     body: JSON.stringify({
       sessionId,
@@ -197,14 +193,8 @@ export function EditableMediaGallery({
   relation,
   className,
 }: EditableMediaGalleryProps) {
-  const {
-    editMode,
-    adminToken,
-    sessionId,
-    pendingOperations,
-    registerMediaRemove,
-    registerTempUpload,
-  } = useEditMode();
+  const { editMode, sessionId, pendingOperations, registerMediaRemove, registerTempUpload } =
+    useEditMode();
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>('idle');
   const [errorMsg, setErrorMsg] = useState('');
   const [removedIds, setRemovedIds] = useState<Set<string>>(new Set());
@@ -250,7 +240,7 @@ export function EditableMediaGallery({
       }
 
       if (!sessionId) throw new Error('编辑会话未初始化');
-      const { key, publicUrl } = await uploadFileToTempR2(file, sessionId, adminToken);
+      const { key, publicUrl } = await uploadFileToTempR2(file, sessionId);
 
       const objectUrl = URL.createObjectURL(file);
       const pendingId = `pending-${crypto.randomUUID()}`;

@@ -42,7 +42,6 @@ export function EditMessageModal({ message, onClose, onSave }: EditMessageModalP
     setError('');
 
     try {
-      const token = localStorage.getItem('user_token');
       const body: Record<string, unknown> = { content: trimmed };
 
       if (message.tab === 'story') {
@@ -52,9 +51,9 @@ export function EditMessageModal({ message, onClose, onSave }: EditMessageModalP
 
       const res = await fetch(`/api/user/messages/${message.id}`, {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(body),
       });

@@ -17,12 +17,10 @@ export function LikeButton({ id, initialCount }: LikeButtonProps) {
   // 初始化检查是否已赞
   useEffect(() => {
     if (!user) return;
-    const token = localStorage.getItem('user_token');
-    if (!token) return;
 
     let cancelled = false;
     fetch(`/api/messages/${id}/like`, {
-      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'include',
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -42,18 +40,12 @@ export function LikeButton({ id, initialCount }: LikeButtonProps) {
       return;
     }
 
-    const token = localStorage.getItem('user_token');
-    if (!token) {
-      openLogin();
-      return;
-    }
-
     setLoading(true);
 
     try {
       const res = await fetch(`/api/messages/${id}/like`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
       });
       if (res.ok) {
         const data = await res.json();

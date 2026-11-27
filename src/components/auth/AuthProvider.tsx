@@ -36,17 +36,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [modalState, setModalState] = useState<'closed' | 'login' | 'register'>('closed');
 
   useEffect(() => {
-    const token = localStorage.getItem('user_token');
+    // Remove the legacy script-readable credential once the Cookie-only session starts.
+    localStorage.removeItem('user_token');
 
     fetch('/api/auth/me', {
       credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     })
       .then((res) => (res.ok ? res.json() : Promise.reject()))
       .then((data) => setUser(data.data.user))
-      .catch(() => {
-        localStorage.removeItem('user_token');
-      })
+      .catch(() => setUser(null))
       .finally(() => setLoading(false));
   }, []);
 
@@ -64,7 +62,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { success: false, error: data.error?.message || '登录失败' };
       }
 
-      localStorage.setItem('user_token', data.data.token);
       setUser(data.data.user);
       setModalState('closed');
       return { success: true };
@@ -87,7 +84,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { success: false, error: data.error?.message || '注册失败' };
       }
 
-      localStorage.setItem('user_token', data.data.token);
       setUser(data.data.user);
       setModalState('closed');
       return { success: true };
@@ -103,7 +99,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         credentials: 'include',
       });
     } finally {
-      localStorage.removeItem('user_token');
       setUser(null);
     }
   }, []);

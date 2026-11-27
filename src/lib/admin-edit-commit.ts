@@ -2,8 +2,9 @@ import { prisma } from '@/lib/db';
 import {
   ALLOWED_TYPES,
   SIZE_LIMITS,
-  copyFile,
+  copyPrivateFileToPublic,
   deleteFiles,
+  deletePrivateFiles,
   generateFinalKey,
   getSizeCategory,
   isAdminEditTempKey,
@@ -492,7 +493,7 @@ async function copyUploadToFinal(upload: NormalizedUpload): Promise<CopiedUpload
     upload.filename,
     `${upload.target}-${upload.relation}`,
   );
-  const copied = await copyFile(upload.tempKey, finalKey);
+  const copied = await copyPrivateFileToPublic(upload.tempKey, finalKey);
 
   return {
     upload,
@@ -940,11 +941,13 @@ function uniqueIds(ids: Iterable<string | null | undefined>) {
   return Array.from(new Set(Array.from(ids).filter((id): id is string => Boolean(id))));
 }
 
-async function cleanupTempFiles(keys: string[]): Promise<{ cleaned: number; failed: number }> {
+async function cleanupPrivateTempFiles(
+  keys: string[],
+): Promise<{ cleaned: number; failed: number }> {
   if (keys.length === 0) return { cleaned: 0, failed: 0 };
 
   try {
-    await deleteFiles(keys);
+    await deletePrivateFiles(keys);
     return { cleaned: keys.length, failed: 0 };
   } catch (error) {
     console.error('[Admin Edit Commit] Temp cleanup failed:', error);
@@ -999,7 +1002,7 @@ export async function commitAdminEdit(
       mediaIdsToCleanup = [...removedMediaIds, ...oldDirectMediaIds, ...entryMediaIds];
     });
 
-    const cleanupResult = await cleanupTempFiles(tempKeysToCleanup);
+    const cleanupResult = await cleanupPrivateTempFiles(tempKeysToCleanup);
     await cleanupUnreferencedMedia(mediaIdsToCleanup);
 
     return {
@@ -1012,7 +1015,9 @@ export async function commitAdminEdit(
       tempCleanupFailed: cleanupResult.failed,
     };
   } catch (error) {
-    await cleanupTempFiles(copiedFinalKeys);
+    await deleteFiles(copiedFinalKeys).catch((cleanupError) => {
+      console.error('[Admin Edit Commit] Final object rollback failed:', cleanupError);
+    });
     throw error;
   }
 }

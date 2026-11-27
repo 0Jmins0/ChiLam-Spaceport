@@ -37,7 +37,7 @@ export function ContentRelationEditor({
   sourceId,
   allowedTargets = defaultTargets,
 }: ContentRelationEditorProps) {
-  const { editMode, adminToken } = useEditMode();
+  const { editMode, isAdmin } = useEditMode();
   const router = useRouter();
   const [relations, setRelations] = useState<RelatedContentSummary[]>([]);
   const [query, setQuery] = useState('');
@@ -47,18 +47,18 @@ export function ContentRelationEditor({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!editMode || !adminToken) return;
+    if (!editMode || !isAdmin) return;
 
     fetch(`/api/admin/content-relations?sourceType=${sourceType}&sourceId=${sourceId}`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
+      credentials: 'include',
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((payload) => setRelations(payload?.data ?? []))
       .catch(() => undefined);
-  }, [editMode, adminToken, sourceType, sourceId]);
+  }, [editMode, isAdmin, sourceType, sourceId]);
 
   useEffect(() => {
-    if (!editMode || !adminToken || !query.trim()) {
+    if (!editMode || !isAdmin || !query.trim()) {
       return;
     }
 
@@ -70,22 +70,22 @@ export function ContentRelationEditor({
         types: allowedTargets.join(','),
       });
       fetch(`/api/admin/content-search?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
+        credentials: 'include',
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((payload) => setResults(payload?.data ?? []))
         .finally(() => setLoading(false));
     }, 250);
-  }, [allowedTargets, adminToken, editMode, query]);
+  }, [allowedTargets, editMode, isAdmin, query]);
 
-  if (!editMode || !adminToken) return null;
+  if (!editMode || !isAdmin) return null;
 
   const addRelation = async (target: SearchResult) => {
     const res = await fetch('/api/admin/content-relations', {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
       },
       body: JSON.stringify({
         sourceType,
@@ -102,7 +102,7 @@ export function ContentRelationEditor({
       router.refresh();
       const payload = await fetch(
         `/api/admin/content-relations?sourceType=${sourceType}&sourceId=${sourceId}`,
-        { headers: { Authorization: `Bearer ${adminToken}` } },
+        { credentials: 'include' },
       ).then((response) => (response.ok ? response.json() : null));
       setRelations(payload?.data ?? []);
     }
@@ -112,9 +112,9 @@ export function ContentRelationEditor({
     if (!relationId) return;
     const res = await fetch('/api/admin/content-relations', {
       method: 'DELETE',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
       },
       body: JSON.stringify({ id: relationId }),
     });

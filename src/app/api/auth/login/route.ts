@@ -79,7 +79,6 @@ export async function POST(request: Request) {
 
     const response = NextResponse.json({
       data: {
-        token,
         user: {
           id: user.id,
           username: user.username,

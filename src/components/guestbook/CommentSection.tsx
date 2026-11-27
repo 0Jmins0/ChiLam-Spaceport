@@ -34,8 +34,7 @@ export function CommentSection({ targetId, initialComments, totalCount }: Commen
       return;
     }
 
-    const token = localStorage.getItem('user_token');
-    if (!token) {
+    if (!user) {
       openLogin();
       return;
     }
@@ -46,9 +45,9 @@ export function CommentSection({ targetId, initialComments, totalCount }: Commen
     try {
       const res = await fetch(`/api/messages/${targetId}/comments`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           content: content.trim(),

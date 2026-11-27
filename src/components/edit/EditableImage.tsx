@@ -33,7 +33,7 @@ export function EditableImage({
   className,
   children,
 }: EditableImageProps) {
-  const { editMode, adminToken, sessionId, registerMediaReplace } = useEditMode();
+  const { editMode, sessionId, registerMediaReplace } = useEditMode();
   const [status, setStatus] = useState<UploadStatus>('idle');
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
@@ -76,9 +76,9 @@ export function EditableImage({
 
       const presignRes = await fetch('/api/admin/edit/uploads/presign', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
         },
         body: JSON.stringify({
           sessionId: currentSessionId,
