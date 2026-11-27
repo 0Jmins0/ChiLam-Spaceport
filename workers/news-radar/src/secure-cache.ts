@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { lstat, open, realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 export interface ExpectedCandidateFile {
   sha256: string;
@@ -16,6 +16,18 @@ export interface VerifiedCandidateFile {
   size: number;
   sha256: string;
   mimeType: string;
+}
+
+export interface ImageMetadata {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
+  width: number;
+  height: number;
+}
+
+export interface CachedCandidateImage extends ImageMetadata {
+  localCacheKey: string;
+  sha256: string;
+  fileSize: number;
 }
 
 function isContained(root: string, candidate: string): boolean {
@@ -81,6 +93,105 @@ function detectMimeType(bytes: Uint8Array, expectedMimeType: string): string {
   return 'application/octet-stream';
 }
 
+function validDimensions(width: number, height: number): { width: number; height: number } {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
+    throw new Error('Image dimensions are invalid');
+  }
+  if (width > 50_000 || height > 50_000) {
+    throw new Error('Image dimensions exceed the supported limit');
+  }
+  return { width, height };
+}
+
+function jpegDimensions(bytes: Buffer): { width: number; height: number } {
+  let offset = 2;
+  const sofMarkers = new Set([
+    0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
+  ]);
+  while (offset + 3 < bytes.length) {
+    while (offset < bytes.length && bytes[offset] === 0xff) offset += 1;
+    if (offset >= bytes.length) break;
+    const marker = bytes[offset];
+    offset += 1;
+    if (
+      marker === 0xd8 ||
+      marker === 0xd9 ||
+      marker === 0x01 ||
+      (marker >= 0xd0 && marker <= 0xd7)
+    ) {
+      continue;
+    }
+    if (offset + 1 >= bytes.length) break;
+    const length = bytes.readUInt16BE(offset);
+    if (length < 2 || offset + length > bytes.length) break;
+    if (sofMarkers.has(marker)) {
+      if (length < 7) break;
+      return validDimensions(bytes.readUInt16BE(offset + 5), bytes.readUInt16BE(offset + 3));
+    }
+    offset += length;
+  }
+  throw new Error('JPEG dimensions could not be verified');
+}
+
+function readUInt24LE(bytes: Buffer, offset: number): number {
+  return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16);
+}
+
+function webpDimensions(bytes: Buffer): { width: number; height: number } {
+  let offset = 12;
+  while (offset + 8 <= bytes.length) {
+    const type = bytes.toString('ascii', offset, offset + 4);
+    const size = bytes.readUInt32LE(offset + 4);
+    const data = offset + 8;
+    if (data + size > bytes.length) break;
+    if (type === 'VP8X' && size >= 10) {
+      return validDimensions(readUInt24LE(bytes, data + 4) + 1, readUInt24LE(bytes, data + 7) + 1);
+    }
+    if (type === 'VP8L' && size >= 5 && bytes[data] === 0x2f) {
+      const b0 = bytes[data + 1];
+      const b1 = bytes[data + 2];
+      const b2 = bytes[data + 3];
+      const b3 = bytes[data + 4];
+      return validDimensions(
+        1 + b0 + ((b1 & 0x3f) << 8),
+        1 + (b1 >> 6) + (b2 << 2) + ((b3 & 0x0f) << 10),
+      );
+    }
+    if (
+      type === 'VP8 ' &&
+      size >= 10 &&
+      bytes[data + 3] === 0x9d &&
+      bytes[data + 4] === 0x01 &&
+      bytes[data + 5] === 0x2a
+    ) {
+      return validDimensions(
+        bytes.readUInt16LE(data + 6) & 0x3fff,
+        bytes.readUInt16LE(data + 8) & 0x3fff,
+      );
+    }
+    offset = data + size + (size % 2);
+  }
+  throw new Error('WebP dimensions could not be verified');
+}
+
+export function inspectImage(bytes: Uint8Array): ImageMetadata {
+  const buffer = Buffer.from(bytes);
+  const mimeType = detectMimeType(buffer.subarray(0, 512), 'application/octet-stream');
+  if (mimeType === 'image/png') {
+    if (buffer.length < 24 || buffer.toString('ascii', 12, 16) !== 'IHDR') {
+      throw new Error('PNG dimensions could not be verified');
+    }
+    return { mimeType, ...validDimensions(buffer.readUInt32BE(16), buffer.readUInt32BE(20)) };
+  }
+  if (mimeType === 'image/gif') {
+    if (buffer.length < 10) throw new Error('GIF dimensions could not be verified');
+    return { mimeType, ...validDimensions(buffer.readUInt16LE(6), buffer.readUInt16LE(8)) };
+  }
+  if (mimeType === 'image/jpeg') return { mimeType, ...jpegDimensions(buffer) };
+  if (mimeType === 'image/webp') return { mimeType, ...webpDimensions(buffer) };
+  throw new Error('Downloaded file is not a supported image');
+}
+
 async function assertNoLinks(root: string, segments: string[]): Promise<void> {
   const rootStats = await lstat(root);
   if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) {
@@ -107,6 +218,101 @@ export async function validateCacheRoot(cacheRoot: string): Promise<string> {
     throw new Error('Configured cacheRoot cannot traverse a symbolic link or reparse point');
   }
   return root;
+}
+
+async function validatePhysicalDirectory(root: string, directory: string): Promise<void> {
+  if (!isContained(root, directory)) throw new Error('Candidate cache directory escaped cacheRoot');
+  const rootReal = await realpath(root);
+  const directoryReal = await realpath(directory);
+  if (!isContained(rootReal, directoryReal)) {
+    throw new Error('Candidate cache directory resolved outside cacheRoot');
+  }
+  const pathSegments = relative(root, directory).split(sep).filter(Boolean);
+  await assertNoLinks(root, pathSegments);
+}
+
+async function ensurePhysicalDirectory(root: string, segments: string[]): Promise<string> {
+  const rootReal = await realpath(root);
+  let current = root;
+  for (const segment of segments) {
+    current = resolve(current, segment);
+    try {
+      await mkdir(current);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const stats = await lstat(current);
+    if (!stats.isDirectory() || stats.isSymbolicLink()) {
+      throw new Error('Candidate cache path contains a symbolic link or reparse point');
+    }
+    const currentReal = await realpath(current);
+    if (!isContained(rootReal, currentReal)) {
+      throw new Error('Candidate cache directory resolved outside cacheRoot');
+    }
+  }
+  return current;
+}
+
+export async function cacheCandidateImage(
+  cacheRoot: string,
+  bytes: Uint8Array,
+): Promise<CachedCandidateImage> {
+  if (bytes.byteLength <= 0) throw new Error('Downloaded image is empty');
+  const metadata = inspectImage(bytes);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const extension = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/gif': 'gif',
+    'image/webp': 'webp',
+  }[metadata.mimeType];
+  const localCacheKey = `assets/${sha256.slice(0, 2)}/${sha256}.${extension}`;
+  const root = await validateCacheRoot(cacheRoot);
+  const target = resolve(root, ...assertOpaqueCacheKey(localCacheKey));
+  const parent = await ensurePhysicalDirectory(root, ['assets', sha256.slice(0, 2)]);
+  if (parent !== dirname(target)) throw new Error('Candidate cache target is inconsistent');
+  await validatePhysicalDirectory(root, parent);
+
+  const temporary = resolve(parent, `.${sha256}.${randomUUID()}.tmp`);
+  if (!isContained(root, temporary)) throw new Error('Temporary cache path escaped cacheRoot');
+  const handle = await open(
+    temporary,
+    constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+    0o600,
+  );
+  try {
+    await handle.writeFile(bytes);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+
+  try {
+    await validatePhysicalDirectory(root, parent);
+    await rename(temporary, target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'EEXIST' && code !== 'EPERM') {
+      await unlink(temporary).catch(() => undefined);
+      throw error;
+    }
+    await unlink(temporary).catch(() => undefined);
+  }
+
+  const verified = await openVerifiedCandidate(root, localCacheKey, {
+    sha256,
+    mimeType: metadata.mimeType,
+    fileSize: bytes.byteLength,
+  });
+  await verified.handle.close();
+  return {
+    localCacheKey,
+    sha256,
+    mimeType: metadata.mimeType,
+    fileSize: bytes.byteLength,
+    width: metadata.width,
+    height: metadata.height,
+  };
 }
 
 async function hashHandle(handle: FileHandle, size: number): Promise<string> {

@@ -107,3 +107,57 @@ test('blocks a redirect to a loopback literal before a second request', async ()
   await assert.rejects(() => client.get('https://example.com/feed'), /Private or reserved/);
   assert.equal(requests, 1);
 });
+
+test('uses image Accept, timeout, and byte limits without weakening DNS pinning', async () => {
+  let captured: HttpTransportRequest | undefined;
+  const client = new SafeHttpClient({
+    resolver: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async (request) => {
+      captured = request;
+      return {
+        status: 200,
+        headers: { 'content-type': 'text/plain' },
+        body: new Uint8Array([0xff, 0xd8, 0xff]),
+        url: request.url.toString(),
+        remoteAddress: request.address.address,
+      };
+    },
+    maxRedirects: 3,
+    maxResponseBytes: 20 * 1024 * 1024,
+    timeoutMs: 60_000,
+    userAgent: 'test',
+  });
+  const response = await client.get('https://images.example.com/photo', {
+    accept: 'image/jpeg, image/png',
+    maxResponseBytes: 1024,
+    timeoutMs: 5000,
+  });
+  assert.equal(response.status, 200);
+  assert.equal(captured?.headers.accept, 'image/jpeg, image/png');
+  assert.equal(captured?.maxResponseBytes, 1024);
+  assert.equal(captured?.timeoutMs, 5000);
+  assert.equal(captured?.address.address, '93.184.216.34');
+});
+
+test('does not allow a per-request byte limit to exceed the client hard cap', async () => {
+  let captured: HttpTransportRequest | undefined;
+  const client = new SafeHttpClient({
+    resolver: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async (request) => {
+      captured = request;
+      return {
+        status: 200,
+        headers: {},
+        body: new Uint8Array(),
+        url: request.url.toString(),
+        remoteAddress: request.address.address,
+      };
+    },
+    maxRedirects: 3,
+    maxResponseBytes: 1024,
+    timeoutMs: 1000,
+    userAgent: 'test',
+  });
+  await client.get('https://images.example.com/photo', { maxResponseBytes: 2048 });
+  assert.equal(captured?.maxResponseBytes, 1024);
+});

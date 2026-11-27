@@ -47,9 +47,59 @@ test('loads Windows UTF-8 BOM configuration files', () => {
     assert.equal(loaded.agent.commandsPath, '/api/agent/v1/commands');
     assert.equal(loaded.agent.configPath, '/api/agent/v1/config');
     assert.equal(loaded.agent.heartbeatPath, '/api/agent/v1/heartbeat');
+    assert.equal(loaded.agent.assetAcquirePathTemplate, '/api/agent/v1/assets/{id}/acquire');
     assert.deepEqual(loaded.remoteConfig, { enabled: false, refreshIntervalMs: 300_000 });
     assert.deepEqual(loaded.heartbeat, { enabled: false, intervalMs: 60_000 });
     assert.equal(loaded.assetPromotion.enabled, false);
+    assert.equal(loaded.assetPromotion.downloadTimeoutMs, 60_000);
+    assert.equal(loaded.assetPromotion.maxDownloadRedirects, 3);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('rejects unsafe acquisition paths and more than three image redirects', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'news-radar-config-'));
+  const path = join(directory, 'config.json');
+  const value = {
+    databasePath: './data/test.sqlite',
+    workerId: 'worker-1',
+    pollIntervalMs: 1000,
+    leaseTimeoutMs: 300000,
+    metrics: { host: '127.0.0.1', port: 9464 },
+    ollama: {
+      baseUrl: 'http://127.0.0.1:11434',
+      defaultModel: 'qwen3.5:4b',
+      fallbackModel: 'qwen3:8b',
+      contextTokens: 4096,
+      timeoutMs: 120000,
+      maxAttemptsPerModel: 2,
+    },
+    agent: {
+      baseUrl: 'http://127.0.0.1:3000',
+      ingestPath: '/api/agent/v1/ingest',
+      assetAcquirePathTemplate: '/api/agent/v1/assets/acquire',
+      keyId: 'key-1',
+      secretEnv: 'NEWS_RADAR_AGENT_SECRET',
+      timeoutMs: 30000,
+    },
+    assetPromotion: {
+      enabled: true,
+      cacheRoot: './cache/private-assets',
+      pollIntervalMs: 5000,
+      maxAttempts: 5,
+      maxErrorLength: 1000,
+      uploadTimeoutMs: 120000,
+      downloadTimeoutMs: 60000,
+      maxDownloadRedirects: 4,
+    },
+  };
+  try {
+    writeFileSync(path, JSON.stringify(value), 'utf8');
+    assert.throws(() => loadConfig(path), /assetAcquirePathTemplate/);
+    value.agent.assetAcquirePathTemplate = '/api/agent/v1/assets/{id}/acquire';
+    writeFileSync(path, JSON.stringify(value), 'utf8');
+    assert.throws(() => loadConfig(path), /between 0 and 3/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

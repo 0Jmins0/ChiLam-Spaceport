@@ -146,6 +146,55 @@ test('signs asset completion against the encoded dynamic path', async () => {
   assert.match(String(captured?.init.body), /"leaseExpiresAt":"2026-11-27T06:45:00.000Z"/);
 });
 
+test('signs asset acquisition completion against its independent path', async () => {
+  let captured: { url: string; init: RequestInit } | undefined;
+  const client = new AgentClient(
+    {
+      baseUrl: 'https://example.test',
+      ingestPath: '/api/agent/v1/ingest',
+      assetAcquirePathTemplate: '/api/agent/v1/assets/{id}/acquire',
+      keyId: 'key-1',
+      secret: 'secret-1',
+      timeoutMs: 1000,
+    },
+    (async (input: URL | RequestInfo, init?: RequestInit) => {
+      captured = { url: String(input), init: init ?? {} };
+      return new Response(JSON.stringify({ data: { duplicate: false } }), { status: 200 });
+    }) as typeof fetch,
+  );
+  await client.completeAssetAcquisition(
+    'asset id',
+    {
+      success: false,
+      leaseExpiresAt: '2026-11-27T06:45:00.000Z',
+      error: 'download failed',
+    },
+    {
+      timestamp: new Date('2026-11-27T06:30:00.000Z'),
+      nonce: '33333333-3333-3333-3333-333333333333',
+      idempotencyKey: 'acquire-1',
+    },
+  );
+  assert.equal(captured?.url, 'https://example.test/api/agent/v1/assets/asset%20id/acquire');
+  assert.equal(new Headers(captured?.init.headers).get('idempotency-key'), 'acquire-1');
+  assert.match(String(captured?.init.body), /"success":false/);
+});
+
+test('rejects invalid dynamic asset path templates', () => {
+  assert.throws(
+    () =>
+      new AgentClient({
+        baseUrl: 'https://example.test',
+        ingestPath: '/api/agent/v1/ingest',
+        assetAcquirePathTemplate: '/api/agent/v1/assets/acquire',
+        keyId: 'key',
+        secret: 'secret',
+        timeoutMs: 1000,
+      }),
+    /assetAcquirePathTemplate/,
+  );
+});
+
 test('signs config reads and heartbeat posts with independent replay values', async () => {
   const captured: Array<{ url: string; init: RequestInit }> = [];
   const client = new AgentClient(

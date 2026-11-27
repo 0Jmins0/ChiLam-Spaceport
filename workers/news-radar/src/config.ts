@@ -26,6 +26,7 @@ export interface RadarConfig {
     heartbeatPath: string;
     commandsPath: string;
     assetCompletePathTemplate: string;
+    assetAcquirePathTemplate: string;
     keyId: string;
     secretEnv: string;
     timeoutMs: number;
@@ -53,6 +54,8 @@ export interface RadarConfig {
     maxAttempts: number;
     maxErrorLength: number;
     uploadTimeoutMs: number;
+    downloadTimeoutMs: number;
+    maxDownloadRedirects: number;
   };
 }
 
@@ -85,6 +88,7 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
   parsed.agent.heartbeatPath ??= '/api/agent/v1/heartbeat';
   parsed.agent.commandsPath ??= '/api/agent/v1/commands';
   parsed.agent.assetCompletePathTemplate ??= '/api/agent/v1/assets/{id}/complete';
+  parsed.agent.assetAcquirePathTemplate ??= '/api/agent/v1/assets/{id}/acquire';
   parsed.aiProvider ??= { mode: 'OLLAMA', cloud: { enabled: false } };
   parsed.aiProvider.cloud ??= { enabled: false };
   parsed.feeds ??= {
@@ -105,6 +109,8 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
     maxAttempts: 5,
     maxErrorLength: 1_000,
     uploadTimeoutMs: 120_000,
+    downloadTimeoutMs: 60_000,
+    maxDownloadRedirects: 3,
   };
   parsed.pollIntervalMs = requirePositiveInteger(parsed.pollIntervalMs, 'pollIntervalMs');
   parsed.leaseTimeoutMs = requirePositiveInteger(parsed.leaseTimeoutMs, 'leaseTimeoutMs');
@@ -139,6 +145,12 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
     !parsed.agent.assetCompletePathTemplate.includes('{id}')
   ) {
     throw new Error('agent.assetCompletePathTemplate must contain {id} and start with /');
+  }
+  if (
+    !parsed.agent.assetAcquirePathTemplate.startsWith('/') ||
+    !parsed.agent.assetAcquirePathTemplate.includes('{id}')
+  ) {
+    throw new Error('agent.assetAcquirePathTemplate must contain {id} and start with /');
   }
   parsed.feeds.schedulerIntervalMs = requirePositiveInteger(
     parsed.feeds.schedulerIntervalMs,
@@ -229,6 +241,18 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
     parsed.assetPromotion.uploadTimeoutMs,
     'assetPromotion.uploadTimeoutMs',
   );
+  parsed.assetPromotion.downloadTimeoutMs = requirePositiveInteger(
+    parsed.assetPromotion.downloadTimeoutMs ?? 60_000,
+    'assetPromotion.downloadTimeoutMs',
+  );
+  parsed.assetPromotion.maxDownloadRedirects ??= 3;
+  if (
+    !Number.isInteger(parsed.assetPromotion.maxDownloadRedirects) ||
+    parsed.assetPromotion.maxDownloadRedirects < 0 ||
+    parsed.assetPromotion.maxDownloadRedirects > 3
+  ) {
+    throw new Error('assetPromotion.maxDownloadRedirects must be an integer between 0 and 3');
+  }
   if (!parsed.workerId.trim()) throw new Error('workerId is required');
   if (!parsed.agent.ingestPath.startsWith('/'))
     throw new Error('agent.ingestPath must start with /');

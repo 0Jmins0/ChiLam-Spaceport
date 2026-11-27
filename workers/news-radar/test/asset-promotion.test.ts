@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import type { AgentRequestOptions } from '#src/agent-client';
+import { ASSET_ACQUISITION_JOB_KIND } from '#src/asset-acquisition';
 import {
   ASSET_PROMOTION_JOB_KIND,
   AssetPromotionRuntime,
@@ -80,6 +81,8 @@ function promotionConfig(cacheRoot: string, maxAttempts: number): RadarConfig['a
     maxAttempts,
     maxErrorLength: 40,
     uploadTimeoutMs: 1000,
+    downloadTimeoutMs: 1000,
+    maxDownloadRedirects: 3,
   };
 }
 
@@ -143,6 +146,59 @@ test('polls one command, executes serially, reports success, and keeps the local
     assert.match(agent.completions[0].options?.idempotencyKey ?? '', /^asset-success:/);
     assert.equal(existsSync(file), true);
   });
+});
+
+test('polls acquisition commands into the same serial asset queue with stable lease dedupe', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'news-radar-acquisition-poll-'));
+  const cacheRoot = join(directory, 'cache');
+  mkdirSync(cacheRoot, { recursive: true });
+  const database = new RadarDatabase(join(directory, 'worker.sqlite'));
+  database.migrate();
+  const queue = new JobQueue(database);
+  const acquisitionCommand = {
+    commandId: 'command-acquire-1',
+    type: 'ACQUIRE_ASSET' as const,
+    assetId: 'asset-acquire-1',
+    draftId: 'draft-1',
+    sourceUrl: 'https://images.example.test/photo.png',
+    originalPageUrl: 'https://example.test/article',
+    expected: {
+      maxBytes: 20 * 1024 * 1024,
+      allowedMimeTypes: ['image/png' as const],
+    },
+    leaseExpiresAt: '2099-01-01T00:00:00.000Z',
+  };
+  const agent = new FakeAgent(null);
+  agent.pollCommands = async <T>() =>
+    ({ data: { requestId: 'poll', command: acquisitionCommand } }) as T;
+  const acquisition = {
+    async process() {
+      return { assetId: acquisitionCommand.assetId, acquired: true, localCacheKey: 'assets/a.png' };
+    },
+  };
+  const runtime = new AssetPromotionRuntime(
+    promotionConfig(cacheRoot, 2),
+    agent,
+    queue,
+    undefined,
+    acquisition,
+  );
+  try {
+    const jobId = await runtime.pollOnce();
+    assert.ok(jobId);
+    assert.equal(await runtime.pollOnce(), null);
+    const job = queue.claim('asset_job', 'worker-a');
+    assert.equal(job?.kind, ASSET_ACQUISITION_JOB_KIND);
+    const payload = job?.payload as {
+      successIdempotencyKey: string;
+      failureIdempotencyKey: string;
+    };
+    assert.match(payload.successIdempotencyKey, /^asset-acquisition-success:[a-f0-9]{64}$/);
+    assert.match(payload.failureIdempotencyKey, /^asset-acquisition-failure:[a-f0-9]{64}$/);
+  } finally {
+    database.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('rejects an expired lease before upload and reports the exact lease generation', async () => {

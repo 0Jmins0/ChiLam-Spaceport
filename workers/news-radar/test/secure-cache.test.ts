@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { openVerifiedCandidate } from '#src/secure-cache';
+import { cacheCandidateImage, inspectImage, openVerifiedCandidate } from '#src/secure-cache';
 
 const png = Buffer.concat([
   Buffer.from('89504e470d0a1a0a', 'hex'),
@@ -153,5 +153,76 @@ test('rejects exact size, hash, and MIME mismatches', async () => {
     );
   } finally {
     rmSync(value.directory, { recursive: true, force: true });
+  }
+});
+
+test('extracts dimensions from common image formats using file structure', () => {
+  const jpeg = Buffer.from('ffd8ffc00011080002000303011100021100031100ffd9', 'hex');
+  const gif = Buffer.concat([Buffer.from('GIF89a', 'ascii'), Buffer.from([3, 0, 2, 0])]);
+  const webp = Buffer.concat([
+    Buffer.from('RIFF', 'ascii'),
+    Buffer.from([22, 0, 0, 0]),
+    Buffer.from('WEBPVP8X', 'ascii'),
+    Buffer.from([10, 0, 0, 0]),
+    Buffer.from([0, 0, 0, 0, 2, 0, 0, 1, 0, 0]),
+  ]);
+  assert.deepEqual(inspectImage(jpeg), { mimeType: 'image/jpeg', width: 3, height: 2 });
+  assert.deepEqual(inspectImage(gif), { mimeType: 'image/gif', width: 3, height: 2 });
+  assert.deepEqual(inspectImage(webp), { mimeType: 'image/webp', width: 3, height: 2 });
+  assert.deepEqual(inspectImage(png), { mimeType: 'image/png', width: 1, height: 1 });
+});
+
+test('rejects zero and over-50000 image dimensions before caching', () => {
+  const zero = Buffer.from(png);
+  zero.writeUInt32BE(0, 16);
+  assert.throws(() => inspectImage(zero), /dimensions are invalid/);
+  const excessive = Buffer.from(png);
+  excessive.writeUInt32BE(50_001, 16);
+  assert.throws(() => inspectImage(excessive), /supported limit/);
+});
+
+test('writes content-addressed images atomically under an opaque relative key', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'news-radar-cache-write-'));
+  const cacheRoot = join(directory, 'private-cache');
+  mkdirSync(cacheRoot, { recursive: true });
+  try {
+    const first = await cacheCandidateImage(cacheRoot, png);
+    const second = await cacheCandidateImage(cacheRoot, png);
+    assert.equal(first.localCacheKey, second.localCacheKey);
+    assert.match(first.localCacheKey, /^assets\/[a-f0-9]{2}\/[a-f0-9]{64}\.png$/);
+    assert.equal(first.sha256, digest(png));
+    assert.equal(first.width, 1);
+    assert.equal(first.height, 1);
+    const verified = await openVerifiedCandidate(cacheRoot, first.localCacheKey, first);
+    await verified.handle.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('refuses a linked cache parent before creating any child directory', async (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'news-radar-cache-parent-'));
+  const cacheRoot = join(directory, 'private-cache');
+  const outside = join(directory, 'outside');
+  mkdirSync(cacheRoot);
+  mkdirSync(outside);
+  try {
+    try {
+      symlinkSync(
+        outside,
+        join(cacheRoot, 'assets'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+    } catch (error) {
+      context.skip(`Symbolic links unavailable: ${error instanceof Error ? error.message : error}`);
+      return;
+    }
+    await assert.rejects(
+      () => cacheCandidateImage(cacheRoot, png),
+      /symbolic link or reparse point/,
+    );
+    assert.equal(existsSync(join(outside, digest(png).slice(0, 2))), false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });

@@ -9,6 +9,7 @@ export interface AgentClientConfig {
   heartbeatPath?: string;
   commandsPath?: string;
   assetCompletePathTemplate?: string;
+  assetAcquirePathTemplate?: string;
   keyId: string;
   secret: string;
   timeoutMs: number;
@@ -83,11 +84,16 @@ export class AgentClient {
     const commandsPath = config.commandsPath ?? '/api/agent/v1/commands';
     const completionTemplate =
       config.assetCompletePathTemplate ?? '/api/agent/v1/assets/{id}/complete';
+    const acquisitionTemplate =
+      config.assetAcquirePathTemplate ?? '/api/agent/v1/assets/{id}/acquire';
     if (!configPath.startsWith('/')) throw new Error('Agent configPath must start with /');
     if (!heartbeatPath.startsWith('/')) throw new Error('Agent heartbeatPath must start with /');
     if (!commandsPath.startsWith('/')) throw new Error('Agent commandsPath must start with /');
     if (!completionTemplate.startsWith('/') || !completionTemplate.includes('{id}')) {
       throw new Error('Agent assetCompletePathTemplate must contain {id} and start with /');
+    }
+    if (!acquisitionTemplate.startsWith('/') || !acquisitionTemplate.includes('{id}')) {
+      throw new Error('Agent assetAcquirePathTemplate must contain {id} and start with /');
     }
     if (!config.keyId || !config.secret) throw new Error('Agent keyId and secret are required');
   }
@@ -131,6 +137,39 @@ export class AgentClient {
     return this.signedRequest<T>('POST', path, JSON.stringify(payload), {
       ...options,
       idempotencyKey: options.idempotencyKey ?? `asset-complete:${randomUUID()}`,
+    });
+  }
+
+  async completeAssetAcquisition<T>(
+    assetId: string,
+    payload:
+      | {
+          success: true;
+          leaseExpiresAt: string;
+          localCacheKey: string;
+          sha256: string;
+          mimeType: string;
+          fileSize: number;
+          width: number;
+          height: number;
+          ai: {
+            category: string;
+            isRelevant: boolean;
+            confidence: number;
+            notes: string;
+            model: string;
+            processedAt: string;
+          };
+        }
+      | { success: false; leaseExpiresAt: string; error: string },
+    options: AgentRequestOptions = {},
+  ): Promise<T> {
+    if (!assetId.trim()) throw new Error('Asset ID is required');
+    const template = this.config.assetAcquirePathTemplate ?? '/api/agent/v1/assets/{id}/acquire';
+    const path = template.replace('{id}', encodeURIComponent(assetId));
+    return this.signedRequest<T>('POST', path, JSON.stringify(payload), {
+      ...options,
+      idempotencyKey: options.idempotencyKey ?? `asset-acquire:${randomUUID()}`,
     });
   }
 

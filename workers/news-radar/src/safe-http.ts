@@ -39,6 +39,14 @@ export interface SafeHttpClientOptions {
   userAgent: string;
 }
 
+export interface SafeHttpGetOptions {
+  etag?: string | null;
+  lastModified?: string | null;
+  accept?: string;
+  maxResponseBytes?: number;
+  timeoutMs?: number;
+}
+
 const blockedIpv4 = new BlockList();
 for (const [network, prefix] of [
   ['0.0.0.0', 8],
@@ -205,6 +213,13 @@ export const nodeHttpTransport: HttpTransport = async (input) =>
         }
 
         const encoding = String(response.headers['content-encoding'] ?? '').toLowerCase();
+        const declaredLength = Number(response.headers['content-length']);
+        if (Number.isFinite(declaredLength) && declaredLength > input.maxResponseBytes) {
+          const error = new Error('HTTP response exceeded the configured size limit');
+          fail(error);
+          response.destroy(error);
+          return;
+        }
         let stream: NodeJS.ReadableStream = response;
         if (encoding === 'gzip' || encoding === 'x-gzip') stream = response.pipe(createGunzip());
         else if (encoding === 'deflate') stream = response.pipe(createInflate());
@@ -222,7 +237,7 @@ export const nodeHttpTransport: HttpTransport = async (input) =>
           const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           size += buffer.length;
           if (size > input.maxResponseBytes) {
-            const error = new Error('Feed response exceeded the configured size limit');
+            const error = new Error('HTTP response exceeded the configured size limit');
             fail(error);
             response.destroy(error);
             return;
@@ -259,10 +274,7 @@ export class SafeHttpClient {
     this.transport = options.transport ?? nodeHttpTransport;
   }
 
-  async get(
-    value: string,
-    conditionalHeaders: { etag?: string | null; lastModified?: string | null } = {},
-  ): Promise<SafeHttpResponse> {
+  async get(value: string, requestOptions: SafeHttpGetOptions = {}): Promise<SafeHttpResponse> {
     let url = assertSafeHttpUrl(value);
     for (let redirectCount = 0; redirectCount <= this.options.maxRedirects; redirectCount += 1) {
       const addresses = await this.resolver(url.hostname);
@@ -272,20 +284,25 @@ export class SafeHttpClient {
       }
       const address = addresses[0];
       const headers: Record<string, string> = {
-        accept: 'application/atom+xml, application/rss+xml, application/xml, text/xml;q=0.9',
+        accept:
+          requestOptions.accept ??
+          'application/atom+xml, application/rss+xml, application/xml, text/xml;q=0.9',
         'accept-encoding': 'gzip, deflate, br',
         'user-agent': this.options.userAgent,
       };
-      if (conditionalHeaders.etag) headers['if-none-match'] = conditionalHeaders.etag;
-      if (conditionalHeaders.lastModified) {
-        headers['if-modified-since'] = conditionalHeaders.lastModified;
+      if (requestOptions.etag) headers['if-none-match'] = requestOptions.etag;
+      if (requestOptions.lastModified) {
+        headers['if-modified-since'] = requestOptions.lastModified;
       }
       const response = await this.transport({
         url,
         address,
         headers,
-        timeoutMs: this.options.timeoutMs,
-        maxResponseBytes: this.options.maxResponseBytes,
+        timeoutMs: requestOptions.timeoutMs ?? this.options.timeoutMs,
+        maxResponseBytes: Math.min(
+          requestOptions.maxResponseBytes ?? this.options.maxResponseBytes,
+          this.options.maxResponseBytes,
+        ),
       });
       if (![301, 302, 303, 307, 308].includes(response.status)) return response;
       const location = response.headers.location;

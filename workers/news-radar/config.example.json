@@ -23,6 +23,7 @@
     "heartbeatPath": "/api/agent/v1/heartbeat",
     "commandsPath": "/api/agent/v1/commands",
     "assetCompletePathTemplate": "/api/agent/v1/assets/{id}/complete",
+    "assetAcquirePathTemplate": "/api/agent/v1/assets/{id}/acquire",
     "keyId": "replace-with-issued-agent-key-id",
     "secretEnv": "NEWS_RADAR_AGENT_SECRET",
     "timeoutMs": 30000
@@ -60,6 +61,8 @@
     "pollIntervalMs": 5000,
     "maxAttempts": 5,
     "maxErrorLength": 1000,
-    "uploadTimeoutMs": 120000
+    "uploadTimeoutMs": 120000,
+    "downloadTimeoutMs": 60000,
+    "maxDownloadRedirects": 3
   }
 }

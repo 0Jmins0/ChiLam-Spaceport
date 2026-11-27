@@ -1,7 +1,15 @@
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
 import type { AgentClient } from '#src/agent-client';
+import {
+  ASSET_ACQUISITION_JOB_KIND,
+  AssetAcquisitionProcessor,
+  parseAssetAcquisitionCommand,
+  stableAssetIdempotencyKey,
+  type AssetAcquisitionCommand,
+  type AssetAcquisitionJobPayload,
+} from '#src/asset-acquisition';
 import type { RadarConfig } from '#src/config';
 import { PresignedUploader } from '#src/presigned-upload';
 import { JobQueue } from '#src/queue';
@@ -33,7 +41,7 @@ export interface AssetPromotionCommand {
 interface CommandPollResponse {
   data: {
     requestId: string;
-    command: AssetPromotionCommand | null;
+    command: AssetPromotionCommand | AssetAcquisitionCommand | null;
   };
 }
 
@@ -45,6 +53,7 @@ interface AssetPromotionJobPayload {
 
 type PromotionAgent = Pick<AgentClient, 'pollCommands' | 'completeAsset'>;
 type PromotionUploader = Pick<PresignedUploader, 'upload'>;
+type AcquisitionProcessor = Pick<AssetAcquisitionProcessor, 'process'>;
 
 const sleep = (milliseconds: number) =>
   new Promise((resolveSleep) => setTimeout(resolveSleep, milliseconds));
@@ -113,11 +122,22 @@ function parseCommand(value: unknown): AssetPromotionCommand {
   };
 }
 
+function stablePromotionIdempotencyKey(
+  outcome: 'success' | 'failure',
+  command: Pick<AssetPromotionCommand, 'commandId' | 'assetId' | 'leaseExpiresAt'>,
+): string {
+  const digest = createHash('sha256')
+    .update(`${command.commandId}\n${command.assetId}\n${command.leaseExpiresAt}\n${outcome}`)
+    .digest('hex');
+  return `asset-${outcome}:${digest}`;
+}
+
 export class AssetPromotionRuntime {
   private readonly config: RadarConfig['assetPromotion'];
   private readonly agent: PromotionAgent;
   private readonly queue: JobQueue;
   private readonly uploader: PromotionUploader;
+  private readonly acquisition?: AcquisitionProcessor;
   private readonly cacheRoot: string;
   private stopping = false;
   private pollLoop: Promise<void> | null = null;
@@ -127,11 +147,13 @@ export class AssetPromotionRuntime {
     agent: PromotionAgent,
     queue: JobQueue,
     uploader: PromotionUploader = new PresignedUploader(config.uploadTimeoutMs),
+    acquisition?: AcquisitionProcessor,
   ) {
     this.config = config;
     this.agent = agent;
     this.queue = queue;
     this.uploader = uploader;
+    this.acquisition = acquisition;
     this.cacheRoot = resolve(config.cacheRoot);
   }
 
@@ -149,12 +171,33 @@ export class AssetPromotionRuntime {
   }
 
   async pollOnce(): Promise<string | null> {
-    if (this.queue.hasActiveKind('asset_job', ASSET_PROMOTION_JOB_KIND)) return null;
+    if (
+      this.queue.hasActiveKind('asset_job', ASSET_PROMOTION_JOB_KIND) ||
+      this.queue.hasActiveKind('asset_job', ASSET_ACQUISITION_JOB_KIND)
+    ) {
+      return null;
+    }
     const response = await this.agent.pollCommands<CommandPollResponse>();
     if (!response?.data || response.data.command === null) return null;
+    if (response.data.command.type === 'ACQUIRE_ASSET') {
+      if (!this.acquisition) throw new Error('Asset acquisition processor is not configured');
+      const command = parseAssetAcquisitionCommand(response.data.command);
+      const result = this.queue.enqueueIfAbsent<AssetAcquisitionJobPayload>('asset_job', {
+        kind: ASSET_ACQUISITION_JOB_KIND,
+        sourceKey: command.draftId,
+        dedupeKey: `asset-acquisition:${command.assetId}:${command.leaseExpiresAt}`,
+        maxAttempts: this.config.maxAttempts,
+        payload: {
+          command,
+          successIdempotencyKey: stableAssetIdempotencyKey('success', command),
+          failureIdempotencyKey: stableAssetIdempotencyKey('failure', command),
+        },
+      });
+      return result.inserted ? result.id : null;
+    }
     const command = parseCommand(response.data.command);
-    const successIdempotencyKey = `asset-success:${randomUUID()}`;
-    const failureIdempotencyKey = `asset-failure:${randomUUID()}`;
+    const successIdempotencyKey = stablePromotionIdempotencyKey('success', command);
+    const failureIdempotencyKey = stablePromotionIdempotencyKey('failure', command);
     const result = this.queue.enqueueIfAbsent<AssetPromotionJobPayload>('asset_job', {
       kind: ASSET_PROMOTION_JOB_KIND,
       sourceKey: command.draftId,
@@ -165,7 +208,17 @@ export class AssetPromotionRuntime {
     return result.inserted ? result.id : null;
   }
 
-  async process(job: QueueJob): Promise<{ assetId: string; objectKey: string; uploaded: boolean }> {
+  async process(job: QueueJob): Promise<{
+    assetId: string;
+    objectKey?: string;
+    uploaded?: boolean;
+    acquired?: boolean;
+    localCacheKey?: string;
+  }> {
+    if (job.kind === ASSET_ACQUISITION_JOB_KIND) {
+      if (!this.acquisition) throw new Error('Asset acquisition processor is not configured');
+      return this.acquisition.process(job);
+    }
     if (job.kind !== ASSET_PROMOTION_JOB_KIND) {
       throw new Error(`Unsupported asset job kind: ${job.kind}`);
     }

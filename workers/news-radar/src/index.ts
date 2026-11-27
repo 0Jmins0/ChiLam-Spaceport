@@ -1,4 +1,5 @@
 import { AgentClient } from '#src/agent-client';
+import { AssetAcquisitionProcessor, MAX_ACQUISITION_BYTES } from '#src/asset-acquisition';
 import { AssetPromotionRuntime } from '#src/asset-promotion';
 import { loadConfig } from '#src/config';
 import { RadarDatabase } from '#src/database';
@@ -8,6 +9,7 @@ import { OllamaProvider } from '#src/ollama';
 import { JobQueue } from '#src/queue';
 import { RssAtomAdapter } from '#src/rss-atom';
 import { RemoteConfigRuntime } from '#src/remote-config';
+import { SafeHttpClient } from '#src/safe-http';
 import { StateStore } from '#src/state';
 import { NewsRadarWorker } from '#src/worker';
 
@@ -48,8 +50,27 @@ async function main(): Promise<void> {
     feeds,
   );
   const heartbeat = new HeartbeatRuntime(config, agent, worker.health);
+  const acquisition = config.assetPromotion.enabled
+    ? new AssetAcquisitionProcessor(
+        config.assetPromotion,
+        agent,
+        new SafeHttpClient({
+          maxRedirects: config.assetPromotion.maxDownloadRedirects,
+          maxResponseBytes: MAX_ACQUISITION_BYTES,
+          timeoutMs: config.assetPromotion.downloadTimeoutMs,
+          userAgent: config.feeds.userAgent,
+        }),
+        ollama,
+      )
+    : null;
   const promotions = config.assetPromotion.enabled
-    ? new AssetPromotionRuntime(config.assetPromotion, agent, queue)
+    ? new AssetPromotionRuntime(
+        config.assetPromotion,
+        agent,
+        queue,
+        undefined,
+        acquisition ?? undefined,
+      )
     : null;
   worker.registerProcessor('fetch_job', (job) => feeds.process(job));
   if (promotions) worker.registerProcessor('asset_job', (job) => promotions.process(job));
