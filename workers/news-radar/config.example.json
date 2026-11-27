@@ -1,0 +1,22 @@
+{
+  "databasePath": "./data/news-radar.sqlite",
+  "workerId": "news-radar-windows-01",
+  "pollIntervalMs": 1000,
+  "leaseTimeoutMs": 300000,
+  "metrics": { "host": "127.0.0.1", "port": 9464 },
+  "ollama": {
+    "baseUrl": "http://127.0.0.1:11434",
+    "defaultModel": "qwen3.5:4b",
+    "fallbackModel": "qwen3:8b",
+    "contextTokens": 4096,
+    "timeoutMs": 120000,
+    "maxAttemptsPerModel": 2
+  },
+  "agent": {
+    "baseUrl": "http://127.0.0.1:3000",
+    "ingestPath": "/api/agent/v1/ingest",
+    "keyId": "replace-with-issued-agent-key-id",
+    "secretEnv": "NEWS_RADAR_AGENT_SECRET",
+    "timeoutMs": 30000
+  }
+}

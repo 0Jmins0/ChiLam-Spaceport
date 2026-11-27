@@ -1,0 +1,65 @@
+import { AgentClient } from '#src/agent-client';
+import { loadConfig } from '#src/config';
+import { RadarDatabase } from '#src/database';
+import { HealthService, NvidiaSmiGpuMetricsProvider } from '#src/metrics';
+import { OllamaProvider } from '#src/ollama';
+import { JobQueue } from '#src/queue';
+import { NewsRadarWorker } from '#src/worker';
+
+const command = process.argv[2] ?? 'start';
+const config = loadConfig();
+const database = new RadarDatabase(config.databasePath);
+database.migrate();
+const queue = new JobQueue(database);
+const ollama = new OllamaProvider(config.ollama);
+
+async function main(): Promise<void> {
+  if (command === 'migrate') {
+    console.log(JSON.stringify({ migrated: true, database: database.path }));
+    database.close();
+    return;
+  }
+
+  if (command === 'health') {
+    const health = new HealthService(database, queue, new NvidiaSmiGpuMetricsProvider(), () =>
+      ollama.isHealthy(),
+    );
+    console.log(JSON.stringify(await health.snapshot(), null, 2));
+    database.close();
+    return;
+  }
+
+  if (command !== 'start') throw new Error(`Unknown command: ${command}`);
+  const secret = process.env[config.agent.secretEnv];
+  if (!secret)
+    throw new Error(`Missing Agent secret environment variable: ${config.agent.secretEnv}`);
+  const agent = new AgentClient({ ...config.agent, secret });
+  const worker = new NewsRadarWorker(config, database, queue, ollama, agent);
+  await worker.start();
+  console.log(
+    JSON.stringify({
+      event: 'worker_started',
+      workerId: config.workerId,
+      metrics: `http://${config.metrics.host}:${config.metrics.port}/health`,
+    }),
+  );
+
+  const stop = async () => {
+    await worker.stop();
+    database.close();
+    process.exit(0);
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+}
+
+main().catch((error) => {
+  console.error(
+    JSON.stringify({
+      event: 'worker_failed',
+      error: error instanceof Error ? error.message : String(error),
+    }),
+  );
+  database.close();
+  process.exitCode = 1;
+});
