@@ -31,6 +31,18 @@ export default async function AdminOperationsPage() {
         lastUsedAt: true,
         revokedAt: true,
         createdAt: true,
+        heartbeat: {
+          select: {
+            workerId: true,
+            workerVersion: true,
+            status: true,
+            ollamaHealthy: true,
+            ollamaModel: true,
+            metrics: true,
+            reportedAt: true,
+            receivedAt: true,
+          },
+        },
       },
     }),
   ]);

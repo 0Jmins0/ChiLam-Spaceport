@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatHongKongDate } from './ingestion-display';
 
@@ -16,6 +16,32 @@ interface CredentialRow {
   lastUsedAt: string | null;
   revokedAt: string | null;
   createdAt: string;
+  heartbeat: {
+    workerId: string;
+    workerVersion: string | null;
+    status: string;
+    ollamaHealthy: boolean;
+    ollamaModel: string | null;
+    metrics: {
+      gpu?: {
+        name?: string | null;
+        memoryTotalMb?: number | null;
+        memoryUsedMb?: number | null;
+        utilizationPercent?: number | null;
+        temperatureC?: number | null;
+      };
+      queues?: {
+        pending?: number;
+        aiPending?: number;
+        outboxPending?: number;
+        assetPending?: number;
+        failed?: number;
+      };
+      lastError?: string | null;
+    };
+    reportedAt: string;
+    receivedAt: string;
+  } | null;
 }
 
 const scopes = ['ingest', 'config', 'heartbeat', 'assets'];
@@ -208,7 +234,7 @@ export function CredentialManager({ credentials }: { credentials: CredentialRow[
           {credentials.map((credential) => (
             <div
               key={credential.id}
-              className="grid gap-3 px-4 py-4 text-xs lg:grid-cols-[minmax(220px,1fr)_160px_180px_120px_auto] lg:items-center"
+              className="grid gap-3 px-4 py-4 text-xs xl:grid-cols-[minmax(210px,1fr)_150px_minmax(260px,1.2fr)_130px_auto] xl:items-center"
             >
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-text-primary">{credential.name}</p>
@@ -229,6 +255,7 @@ export function CredentialManager({ credentials }: { credentials: CredentialRow[
                   {'\u6700\u540e\u4f7f\u7528'} {formatHongKongDate(credential.lastUsedAt)}
                 </p>
               </div>
+              <HeartbeatSummary credential={credential} />
               <div>
                 <p className={credential.status === 'ACTIVE' ? 'text-emerald-300' : 'text-red-200'}>
                   {credential.status}
@@ -257,5 +284,54 @@ export function CredentialManager({ credentials }: { credentials: CredentialRow[
         </div>
       )}
     </section>
+  );
+}
+
+function HeartbeatSummary({ credential }: { credential: CredentialRow }) {
+  const heartbeat = credential.heartbeat;
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    if (!heartbeat) return;
+    const update = () =>
+      setStale(Date.now() - new Date(heartbeat.receivedAt).getTime() > 5 * 60 * 1000);
+    update();
+    const timer = window.setInterval(update, 30_000);
+    return () => window.clearInterval(timer);
+  }, [heartbeat]);
+  if (!heartbeat) {
+    return <p className="text-text-muted">{`\u5c1a\u672a\u6536\u5230 Worker \u5fc3\u8df3`}</p>;
+  }
+  const gpu = heartbeat.metrics.gpu;
+  const queues = heartbeat.metrics.queues;
+  const queueTotal =
+    (queues?.pending || 0) +
+    (queues?.aiPending || 0) +
+    (queues?.outboxPending || 0) +
+    (queues?.assetPending || 0);
+  const healthy = heartbeat.status === 'HEALTHY' && heartbeat.ollamaHealthy && !stale;
+  return (
+    <div className="min-w-0 text-text-muted">
+      <p className={healthy ? 'text-emerald-300' : 'text-amber-200'}>
+        {stale ? '\u5fc3\u8df3\u8fc7\u671f' : `${heartbeat.workerId} | ${heartbeat.status}`}
+      </p>
+      <p className="mt-1 truncate">
+        Ollama {heartbeat.ollamaHealthy ? '\u6b63\u5e38' : '\u5f02\u5e38'}
+        {heartbeat.ollamaModel ? ` | ${heartbeat.ollamaModel}` : ''}
+      </p>
+      <p className="mt-1 truncate">
+        {gpu?.name || 'GPU N/A'}
+        {gpu?.memoryUsedMb != null && gpu?.memoryTotalMb != null
+          ? ` | ${gpu.memoryUsedMb}/${gpu.memoryTotalMb} MB`
+          : ''}
+        {gpu?.utilizationPercent != null ? ` | ${gpu.utilizationPercent}%` : ''}
+      </p>
+      <p className="mt-1">
+        {'\u961f\u5217'} {queueTotal} | {'\u5931\u8d25'} {queues?.failed || 0} |{' '}
+        {formatHongKongDate(heartbeat.receivedAt)}
+      </p>
+      {heartbeat.metrics.lastError && (
+        <p className="mt-1 truncate text-red-200">{heartbeat.metrics.lastError}</p>
+      )}
+    </div>
   );
 }

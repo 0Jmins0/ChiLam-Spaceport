@@ -217,6 +217,11 @@ enum AgentCredentialStatus {
   EXPIRED
 }
 
+enum AgentHeartbeatStatus {
+  HEALTHY
+  DEGRADED
+}
+
 enum AgentRequestStatus {
   RECEIVED
   ACCEPTED
@@ -973,9 +978,30 @@ model AgentCredential {
   audits          IngestionAudit[]
   revisions       IngestionDraftRevision[]
   promotionAssets IngestionAsset[]         @relation("IngestionAssetPromotionCredential")
+  heartbeat       AgentHeartbeat?
 
   @@index([status, expiresAt])
   @@map("agent_credentials")
+}
+
+/// Local Worker 的最近一次健康报告。仅保留经过字段白名单校验的运行指标。
+model AgentHeartbeat {
+  id            String               @id @default(cuid())
+  credentialId  String               @unique @map("credential_id")
+  workerId      String               @map("worker_id")
+  workerVersion String?              @map("worker_version")
+  status        AgentHeartbeatStatus
+  ollamaHealthy Boolean              @map("ollama_healthy")
+  ollamaModel   String?              @map("ollama_model")
+  metrics       Json
+  reportedAt    DateTime             @map("reported_at") @db.Timestamptz(3)
+  receivedAt    DateTime             @default(now()) @map("received_at") @db.Timestamptz(3)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  credential AgentCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+
+  @@index([status, receivedAt(sort: Desc)])
+  @@map("agent_heartbeats")
 }
 
 /// Agent API 防重放和幂等请求记录。
