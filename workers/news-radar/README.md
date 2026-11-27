@@ -10,12 +10,14 @@ Windows 本地资讯采编 Worker 骨架。运行时要求 Node.js 24，默认�
 - `BEGIN IMMEDIATE` 原子领取任务，支持优先级、延迟重试、租约恢复、最大尝试次数和死信。
 - URL 规范化、URL SHA-256、任意文本或文件字节 SHA-256 基础去重。
 - Ollama 固定连接 `http://127.0.0.1:11434`，默认 `qwen3.5:4b`，文字任务可回退 `qwen3:8b`。
+- AI Provider 默认且仅允许 `OLLAMA`；云端 Provider 只是关闭状态的配置预留，启用或切换时 Worker 会 fail closed，不会自动产生 API 费用。
 - 默认 `num_ctx=4096`、JSON Schema 输出、结果校验、超时和指数退避重试。
 - 所有 AI 调用在进程内串行，避免多个模型或任务同时占用显存。
 - 新闻摘要/繁简输出、分类、标签、独家识别及图片分类的 Schema 和安全提示模板。
 - HMAC-SHA256 Agent v1 签名提交，包含时间戳、nonce、幂等键和请求体哈希。
 - 仅回环地址可访问的 `/health` 和 `/metrics`，包括队列积压、Ollama 状态和 NVIDIA GPU 指标。
-- 可配置 RSS 2.0 / Atom 采集，支持 ETag、Last-Modified、304、来源断点和规范化 `ai_job`。
+- 可配置 RSS 2.0 / Atom 采集，支持 ETag、Last-Modified、304、来源断点、最近 7 天滚动补查和规范化 `ai_job`。
+- RSS AI 编排在 `relevant=true` 时生成 ingestion v1 单草稿并持久化到 `outbox`；稳定指纹同时约束本地 dedupe key 与服务端 idempotency key。
 - RSS 请求执行 URL 初筛、A/AAAA 全量检查、重定向逐跳复核、连接地址固定和 `remoteAddress` 校验。
 - 串行媒体晋升执行器：签名轮询命令、私有缓存复核、流式 PUT 和签名完成回报。
 
@@ -64,6 +66,7 @@ $env:NEWS_RADAR_CONFIG = 'D:\Workspace\ChiLam-Spaceport\workers\news-radar\confi
 - `enabled`：未核实来源保持 `false`；
 - `intervalMs`：检查间隔，不能依赖 Worker 轮询频率代替来源节流；
 - `priority`：生成的 `fetch_job` 和 `ai_job` 优先级；
+- `feeds.lookbackDays`：首次及滚动补查窗口，默认 7 天，允许 1-30 天；有来源日期且早于窗口的条目只写 checkpoint，不生成 AI 任务；
 - `requestTimeoutMs`、`maxItemsPerPoll`：单次网络与入队边界。
 
 启动时配置会同步到 `source_state`。也可以由受控管理流程直接写入 `source_state`，但 `metadata_json` 必须包含 `adapter: "RSS_ATOM"`、URL、启用状态、间隔、超时和单次条目上限。`nextCheckAt`、最近结果、HTTP 状态、ETag、Last-Modified 和 checkpoint 由 Worker 维护，不应由采集内容覆盖。
@@ -116,7 +119,7 @@ node --test --test-concurrency=1 test/*.test.ts
 4. 失败任务按尝试次数改为 `RETRY`，达到上限后改为 `DEAD` 并复制到 `dead_letter`。
 5. 进程重启后，超过 `leaseTimeoutMs` 的 `RUNNING` 任务由 `recoverStale()` 重新排队。
 
-AI 结果只落在本地任务结果中。业务编排器应在验证、组装 ingestion v1 payload 后写入 `outbox`；`outbox` 只能调用 Agent ingest API，不能调用管理发布接口。
+通用 AI 任务只保存结构化结果。`rss_atom_analyze` 使用专用编排器：不相关条目正常完成且不生成 outbox；相关条目把来源字段和 AI 建议分开组装为 ingestion v1。原始 URL、标题、时间和摘要只取自 feed，缺失 URL 时拒绝提交，缺失日期时写入人工核实 uncertainty。`outbox` 只能调用 Agent ingest API，不能调用管理发布接口。
 
 ## Windows Service / NSSM
 

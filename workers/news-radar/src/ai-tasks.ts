@@ -6,7 +6,9 @@ export const NEWS_ANALYSIS_SCHEMA: JsonSchema = {
   additionalProperties: false,
   required: [
     'relevant',
+    'suggestedTitle',
     'simplifiedChineseSummary',
+    'category',
     'targetType',
     'priority',
     'tags',
@@ -15,13 +17,25 @@ export const NEWS_ANALYSIS_SCHEMA: JsonSchema = {
   ],
   properties: {
     relevant: { type: 'boolean' },
-    simplifiedChineseSummary: { type: 'string', maxLength: 5000 },
+    suggestedTitle: { type: 'string', minLength: 1, maxLength: 500 },
+    simplifiedChineseSummary: { type: 'string', minLength: 1, maxLength: 5000 },
+    category: { type: 'string', minLength: 1, maxLength: 120 },
     targetType: { type: 'string', enum: ['NEWS_ARTICLE', 'SOCIAL_POST', 'INTERVIEW'] },
     priority: { type: 'string', enum: ['S', 'A', 'B', 'C'] },
-    tags: { type: 'array', items: { type: 'string', maxLength: 50 } },
+    tags: {
+      type: 'array',
+      maxItems: 20,
+      uniqueItems: true,
+      items: { type: 'string', minLength: 1, maxLength: 50 },
+    },
     exclusiveCandidate: { type: 'boolean' },
     exclusiveEvidence: { type: 'string', maxLength: 2000 },
-    uncertainties: { type: 'array', items: { type: 'string', maxLength: 1000 } },
+    uncertainties: {
+      type: 'array',
+      maxItems: 20,
+      uniqueItems: true,
+      items: { type: 'string', minLength: 1, maxLength: 1000 },
+    },
   },
 };
 

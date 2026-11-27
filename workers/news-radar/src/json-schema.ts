@@ -8,6 +8,9 @@ export interface JsonSchema {
   additionalProperties?: boolean;
   minLength?: number;
   maxLength?: number;
+  minItems?: number;
+  maxItems?: number;
+  uniqueItems?: boolean;
   minimum?: number;
   maximum?: number;
 }
@@ -48,10 +51,21 @@ export function validateJsonSchema(schema: JsonSchema, value: unknown, path = '$
     if (schema.maximum !== undefined && value > schema.maximum)
       errors.push(`${path} is above maximum`);
   }
-  if (Array.isArray(value) && schema.items) {
-    value.forEach((item, index) =>
-      errors.push(...validateJsonSchema(schema.items!, item, `${path}[${index}]`)),
-    );
+  if (Array.isArray(value)) {
+    if (schema.minItems !== undefined && value.length < schema.minItems)
+      errors.push(`${path} has too few items`);
+    if (schema.maxItems !== undefined && value.length > schema.maxItems)
+      errors.push(`${path} has too many items`);
+    if (schema.uniqueItems) {
+      const serialized = value.map((item) => JSON.stringify(item));
+      if (new Set(serialized).size !== serialized.length)
+        errors.push(`${path} has duplicate items`);
+    }
+    if (schema.items) {
+      value.forEach((item, index) =>
+        errors.push(...validateJsonSchema(schema.items!, item, `${path}[${index}]`)),
+      );
+    }
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const object = value as Record<string, unknown>;

@@ -25,6 +25,7 @@ const feedTwo = `<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</t
 
 function config(): RadarConfig['feeds'] {
   return {
+    lookbackDays: 7,
     schedulerIntervalMs: 60_000,
     maxRedirects: 3,
     maxResponseBytes: 1024 * 1024,
@@ -147,6 +148,35 @@ test('uses ETag/Last-Modified, persists checkpoints, and only queues new feed it
       const source = state.getSource('source-a');
       assert.equal(source?.etag, '"v2"');
       assert.match(source?.checkpoint ?? '', /latestPublishedAt/);
+    },
+  );
+});
+
+test('only queues recent or undated items and checkpoints skipped feed entries', async () => {
+  const mixedFeed = `<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title>
+    <item><guid>fresh</guid><title>Fresh</title><link>https://example.com/fresh</link>
+    <pubDate>Thu, 26 Nov 2026 01:00:00 GMT</pubDate><description>Fresh summary</description></item>
+    <item><guid>old</guid><title>Old</title><link>https://example.com/old</link>
+    <pubDate>Thu, 19 Nov 2026 01:00:00 GMT</pubDate><description>Old summary</description></item>
+    <item><guid>undated</guid><title>Undated</title><link>https://example.com/undated</link>
+    <description>Undated summary</description></item>
+    <item><title>No URL</title><description>No URL summary</description></item>
+  </channel></rss>`;
+  await withAdapter(
+    [response(200, mixedFeed, { 'content-type': 'application/rss+xml' })],
+    async ({ adapter, database, queue, state }) => {
+      const now = new Date('2026-11-27T03:00:00.000Z');
+      const result = await runScheduledFetch(adapter, queue, now);
+      assert.equal(result.newItems, 2);
+      const jobs = database.connection
+        .prepare('SELECT payload_json FROM ai_job ORDER BY created_at')
+        .all() as Array<{ payload_json: string }>;
+      assert.equal(jobs.length, 2);
+      assert.match(jobs[0].payload_json, /candidateFingerprint/);
+      assert.match(jobs[0].payload_json, /collectedAt/);
+      const checkpoint = state.getSource('source-a')?.checkpoint ?? '';
+      const parsed = JSON.parse(checkpoint) as { seen: string[] };
+      assert.equal(parsed.seen.length, 4);
     },
   );
 });

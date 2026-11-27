@@ -89,6 +89,18 @@ function newestTimestamp(values: Array<string | null>): string | null {
   return timestamps.length === 0 ? null : new Date(Math.max(...timestamps)).toISOString();
 }
 
+function isInsideLookback(
+  item: { publishedAt: string | null; updatedAt: string | null },
+  now: Date,
+  lookbackDays: number,
+): boolean {
+  const timestamp = item.publishedAt ?? item.updatedAt;
+  if (!timestamp) return true;
+  const parsed = Date.parse(timestamp);
+  if (!Number.isFinite(parsed)) return true;
+  return parsed >= now.getTime() - lookbackDays * 24 * 60 * 60 * 1000;
+}
+
 function metadataFromConfig(
   source: FeedSourceConfig,
   existing?: FeedSourceMetadata,
@@ -309,6 +321,8 @@ export class RssAtomAdapter {
         const fingerprint = itemFingerprint(item);
         fingerprints.push(fingerprint);
         if (seen.has(fingerprint)) continue;
+        if (!isInsideLookback(item, now, this.config.lookbackDays)) continue;
+        if (!item.url) continue;
         const result = this.queue.enqueueIfAbsent(
           'ai_job',
           {
@@ -326,6 +340,8 @@ export class RssAtomAdapter {
               }),
               schema: NEWS_ANALYSIS_SCHEMA,
               allowFallback: true,
+              candidateFingerprint: fingerprint,
+              collectedAt: now.toISOString(),
               ingestionCandidate: item,
             },
           },

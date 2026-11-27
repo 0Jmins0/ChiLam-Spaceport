@@ -12,6 +12,8 @@ import {
 import { OllamaProvider } from '#src/ollama';
 import type { JsonSchema } from '#src/json-schema';
 import { JobQueue } from '#src/queue';
+import { RSS_AI_JOB_KIND } from '#src/rss-atom';
+import { RssAiOrchestrator } from '#src/rss-ai';
 import type { OllamaMessage } from '#src/ollama';
 import type { QueueJob, QueueName } from '#src/types';
 
@@ -57,7 +59,9 @@ export class NewsRadarWorker {
     this.ollama = ollama;
     this.agent = agent;
     this.metrics = new MetricRecorder(database);
+    const rssAi = new RssAiOrchestrator(ollama, queue);
     this.registerProcessor('ai_job', async (job) => {
+      if (job.kind === RSS_AI_JOB_KIND) return rssAi.process(job);
       const payload = job.payload as AiJobPayload;
       return this.ollama.runStructured({
         messages: payload.messages,

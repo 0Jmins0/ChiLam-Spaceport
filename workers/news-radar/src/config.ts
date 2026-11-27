@@ -15,6 +15,10 @@ export interface RadarConfig {
     timeoutMs: number;
     maxAttemptsPerModel: number;
   };
+  aiProvider: {
+    mode: 'OLLAMA';
+    cloud: { enabled: boolean };
+  };
   agent: {
     baseUrl: string;
     ingestPath: string;
@@ -25,6 +29,7 @@ export interface RadarConfig {
     timeoutMs: number;
   };
   feeds: {
+    lookbackDays: number;
     schedulerIntervalMs: number;
     maxRedirects: number;
     maxResponseBytes: number;
@@ -64,13 +69,17 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
   const parsed = JSON.parse(raw) as RadarConfig;
   parsed.agent.commandsPath ??= '/api/agent/v1/commands';
   parsed.agent.assetCompletePathTemplate ??= '/api/agent/v1/assets/{id}/complete';
+  parsed.aiProvider ??= { mode: 'OLLAMA', cloud: { enabled: false } };
+  parsed.aiProvider.cloud ??= { enabled: false };
   parsed.feeds ??= {
+    lookbackDays: 7,
     schedulerIntervalMs: 30_000,
     maxRedirects: 5,
     maxResponseBytes: 4 * 1024 * 1024,
     userAgent: 'ChiLam-News-Radar/0.2',
     sources: [],
   };
+  parsed.feeds.lookbackDays ??= 7;
   parsed.assetPromotion ??= {
     enabled: false,
     cacheRoot: './cache/private-assets',
@@ -92,6 +101,12 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
     'ollama.maxAttemptsPerModel',
   );
   parsed.agent.timeoutMs = requirePositiveInteger(parsed.agent.timeoutMs, 'agent.timeoutMs');
+  if (parsed.aiProvider.mode !== 'OLLAMA') {
+    throw new Error('Only aiProvider.mode OLLAMA is implemented; refusing cloud AI fallback');
+  }
+  if (parsed.aiProvider.cloud.enabled !== false) {
+    throw new Error('Cloud AI provider is not implemented and must remain disabled');
+  }
   if (!parsed.agent.commandsPath.startsWith('/')) {
     throw new Error('agent.commandsPath must start with /');
   }
@@ -105,6 +120,11 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
     parsed.feeds.schedulerIntervalMs,
     'feeds.schedulerIntervalMs',
   );
+  parsed.feeds.lookbackDays = requirePositiveInteger(
+    parsed.feeds.lookbackDays,
+    'feeds.lookbackDays',
+  );
+  if (parsed.feeds.lookbackDays > 30) throw new Error('feeds.lookbackDays cannot exceed 30');
   parsed.feeds.maxResponseBytes = requirePositiveInteger(
     parsed.feeds.maxResponseBytes,
     'feeds.maxResponseBytes',
@@ -117,9 +137,13 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
   const sourceKeys = new Set<string>();
   for (const [index, source] of parsed.feeds.sources.entries()) {
     if (!source.key.trim()) throw new Error(`feeds.sources[${index}].key is required`);
+    if (source.key.length > 100)
+      throw new Error(`feeds.sources[${index}].key cannot exceed 100 characters`);
     if (sourceKeys.has(source.key)) throw new Error(`Duplicate feed source key: ${source.key}`);
     sourceKeys.add(source.key);
     if (!source.name.trim()) throw new Error(`feeds.sources[${index}].name is required`);
+    if (source.name.length > 200)
+      throw new Error(`feeds.sources[${index}].name cannot exceed 200 characters`);
     const url = new URL(source.url);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       throw new Error(`feeds.sources[${index}].url must use HTTP(S)`);

@@ -42,6 +42,8 @@ test('loads Windows UTF-8 BOM configuration files', () => {
     writeFileSync(path, `\uFEFF${JSON.stringify(value)}`, 'utf8');
     const loaded = loadConfig(path);
     assert.equal(loaded.workerId, 'worker-1');
+    assert.deepEqual(loaded.aiProvider, { mode: 'OLLAMA', cloud: { enabled: false } });
+    assert.equal(loaded.feeds.lookbackDays, 7);
     assert.equal(loaded.agent.commandsPath, '/api/agent/v1/commands');
     assert.equal(loaded.assetPromotion.enabled, false);
   } finally {
@@ -78,8 +80,96 @@ test('adds a disabled empty feed configuration for pre-P7.6 config files', () =>
     writeFileSync(path, JSON.stringify(value), 'utf8');
     const loaded = loadConfig(path);
     assert.deepEqual(loaded.feeds.sources, []);
+    assert.equal(loaded.feeds.lookbackDays, 7);
     assert.equal(loaded.feeds.maxRedirects, 5);
     assert.equal(loaded.assetPromotion.cacheRoot, './cache/private-assets');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('fails closed when cloud AI is enabled or a non-Ollama provider is selected', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'news-radar-config-'));
+  const path = join(directory, 'config.json');
+  const base = {
+    databasePath: './data/test.sqlite',
+    workerId: 'worker-1',
+    pollIntervalMs: 1000,
+    leaseTimeoutMs: 300000,
+    metrics: { host: '127.0.0.1', port: 9464 },
+    ollama: {
+      baseUrl: 'http://127.0.0.1:11434',
+      defaultModel: 'qwen3.5:4b',
+      fallbackModel: 'qwen3:8b',
+      contextTokens: 4096,
+      timeoutMs: 120000,
+      maxAttemptsPerModel: 2,
+    },
+    agent: {
+      baseUrl: 'http://127.0.0.1:3000',
+      ingestPath: '/api/agent/v1/ingest',
+      keyId: 'key-1',
+      secretEnv: 'NEWS_RADAR_AGENT_SECRET',
+      timeoutMs: 30000,
+    },
+  };
+  try {
+    writeFileSync(
+      path,
+      JSON.stringify({ ...base, aiProvider: { mode: 'OLLAMA', cloud: { enabled: true } } }),
+      'utf8',
+    );
+    assert.throws(() => loadConfig(path), /must remain disabled/);
+    writeFileSync(
+      path,
+      JSON.stringify({ ...base, aiProvider: { mode: 'CLOUD', cloud: { enabled: false } } }),
+      'utf8',
+    );
+    assert.throws(() => loadConfig(path), /Only aiProvider.mode OLLAMA/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('requires a feed lookback window between 1 and 30 days', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'news-radar-config-'));
+  const path = join(directory, 'config.json');
+  const value = {
+    databasePath: './data/test.sqlite',
+    workerId: 'worker-1',
+    pollIntervalMs: 1000,
+    leaseTimeoutMs: 300000,
+    metrics: { host: '127.0.0.1', port: 9464 },
+    ollama: {
+      baseUrl: 'http://127.0.0.1:11434',
+      defaultModel: 'qwen3.5:4b',
+      fallbackModel: 'qwen3:8b',
+      contextTokens: 4096,
+      timeoutMs: 120000,
+      maxAttemptsPerModel: 2,
+    },
+    agent: {
+      baseUrl: 'http://127.0.0.1:3000',
+      ingestPath: '/api/agent/v1/ingest',
+      keyId: 'key-1',
+      secretEnv: 'NEWS_RADAR_AGENT_SECRET',
+      timeoutMs: 30000,
+    },
+    feeds: {
+      lookbackDays: 31,
+      schedulerIntervalMs: 30000,
+      maxRedirects: 5,
+      maxResponseBytes: 4194304,
+      userAgent: 'test',
+      sources: [],
+    },
+  };
+  try {
+    writeFileSync(path, JSON.stringify(value), 'utf8');
+    assert.throws(() => loadConfig(path), /cannot exceed 30/);
+    value.feeds.lookbackDays = 0;
+    writeFileSync(path, JSON.stringify(value), 'utf8');
+    assert.throws(() => loadConfig(path), /positive integer/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
