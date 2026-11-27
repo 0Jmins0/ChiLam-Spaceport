@@ -8,6 +8,7 @@ import {
 } from '@/generated/prisma/client';
 import { prisma } from '@/lib/db';
 import { addManualOverrides, type EditorPatch } from './editor-overrides';
+import { parseHongKongDateTime } from './hong-kong-time';
 import { assertDraftTransition, canEditDraft, type DraftStatus } from './state-machine';
 
 export class IngestionConflictError extends Error {}
@@ -74,9 +75,11 @@ function optionalDate(value: unknown): Date | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === '') return null;
   if (typeof value !== 'string') throw new IngestionValidationError('发布时间格式无效');
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) throw new IngestionValidationError('发布时间格式无效');
-  return date;
+  try {
+    return parseHongKongDateTime(value);
+  } catch {
+    throw new IngestionValidationError('发布时间格式无效');
+  }
 }
 
 function validateTags(value: unknown): string[] | undefined {

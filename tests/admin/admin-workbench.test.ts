@@ -60,6 +60,35 @@ test('review inbox and detail editor use persisted ingestion data', () => {
   assert.doesNotMatch(inbox, /AdminEmptyState/);
 });
 
+test('review inbox supports platform, AI target fallback, cards, and direct draft links', () => {
+  const dashboard = read('src/app/admin/page.tsx');
+  const inbox = read('src/app/admin/review/page.tsx');
+  const filters = read('src/components/admin/ingestion/ReviewFilters.tsx');
+  const list = read('src/components/admin/ingestion/InboxList.tsx');
+
+  assert.match(dashboard, /href=\{`\/admin\/review\/\$\{draft\.id\}`\}/);
+  assert.match(inbox, /targetType: null, aiTargetType: targetType/);
+  assert.match(inbox, /originalPlatform: platform/);
+  assert.match(inbox, /source:\s*\{ platform \}/);
+  assert.match(filters, /name="platform"/);
+  assert.match(filters, /name="view"/);
+  assert.match(list, /view === ['"]cards['"]/);
+  assert.match(list, /toggleAll/);
+});
+
+test('draft editor saves only changed fields and exposes a private publication preview', () => {
+  const editor = read('src/components/admin/ingestion/DraftEditor.tsx');
+  const preview = read('src/app/admin/review/[id]/preview/page.tsx');
+  const service = read('src/lib/ingestion/draft-service.ts');
+
+  assert.match(editor, /if \(value !== initial\[field\]\) payload\[field\] = value/);
+  assert.match(editor, /Object\.keys\(payload\)\.length === 1/);
+  assert.match(editor, /\/admin\/review\/\$\{draftId\}\/preview/);
+  assert.match(preview, /resolveDraftFields\(draft\)/);
+  assert.match(preview, /此页面不会创建正式内容或公开候选素材/);
+  assert.match(service, /parseHongKongDateTime\(value\)/);
+});
+
 test('asset review is admin-only, versioned, and audited', () => {
   const route = read('src/app/api/admin/ingestion/drafts/[id]/assets/[assetId]/route.ts');
   const service = read('src/lib/ingestion/asset-service.ts');

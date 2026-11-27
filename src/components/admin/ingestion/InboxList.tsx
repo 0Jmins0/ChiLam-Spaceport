@@ -29,10 +29,19 @@ interface InboxItem {
   duplicateScore: number | null;
   version: number;
   source: { id: string; name: string; platform: string } | null;
+  thumbnailUrl: string | null;
   _count: { assets: number };
 }
 
-export function InboxList({ items, totalCount }: { items: InboxItem[]; totalCount: number }) {
+export function InboxList({
+  items,
+  totalCount,
+  view,
+}: {
+  items: InboxItem[];
+  totalCount: number;
+  view: 'list' | 'cards';
+}) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -49,6 +58,12 @@ export function InboxList({ items, totalCount }: { items: InboxItem[]; totalCoun
       else next.add(id);
       return next;
     });
+  }
+
+  function toggleAll() {
+    setSelected((current) =>
+      current.size === items.length ? new Set() : new Set(items.map((item) => item.id)),
+    );
   }
 
   async function bulkAction(action: 'start_review' | 'defer' | 'reject') {
@@ -105,6 +120,16 @@ export function InboxList({ items, totalCount }: { items: InboxItem[]; totalCoun
           )}
           <button
             type="button"
+            disabled={busy || items.length === 0}
+            onClick={toggleAll}
+            className="rounded-md border border-border-gold px-3 py-2 text-xs text-text-secondary hover:border-accent hover:text-accent disabled:opacity-40"
+          >
+            {selected.size === items.length && items.length > 0
+              ? '\u53d6\u6d88\u5168\u9009'
+              : '\u5168\u9009\u5f53\u524d\u9875'}
+          </button>
+          <button
+            type="button"
             disabled={busy || !selected.size}
             onClick={() => bulkAction('start_review')}
             className="rounded-md border border-border-gold px-3 py-2 text-xs text-text-secondary hover:border-accent hover:text-accent disabled:opacity-40"
@@ -134,13 +159,20 @@ export function InboxList({ items, totalCount }: { items: InboxItem[]; totalCoun
           {'\u6ca1\u6709\u7b26\u5408\u6761\u4ef6\u7684\u8349\u7a3f'}
         </p>
       ) : (
-        <div className="divide-y divide-border-gold/30">
+        <div
+          className={
+            view === 'cards'
+              ? 'grid gap-3 p-3 md:grid-cols-2 2xl:grid-cols-3'
+              : 'divide-y divide-border-gold/30'
+          }
+        >
           {items.map((item) => (
             <InboxRow
               key={item.id}
               item={item}
               checked={selected.has(item.id)}
               onToggle={() => toggle(item.id)}
+              view={view}
             />
           ))}
         </div>
@@ -153,15 +185,23 @@ function InboxRow({
   item,
   checked,
   onToggle,
+  view,
 }: {
   item: InboxItem;
   checked: boolean;
   onToggle: () => void;
+  view: 'list' | 'cards';
 }) {
   const title = item.editorTitle || item.aiTitle || item.originalTitle;
   const target = item.targetType || item.aiTargetType;
   return (
-    <article className="grid gap-3 px-4 py-4 lg:grid-cols-[24px_60px_minmax(0,1fr)_180px]">
+    <article
+      className={
+        view === 'cards'
+          ? 'grid min-w-0 grid-cols-[24px_minmax(0,1fr)] gap-3 rounded-md border border-border-gold/60 bg-bg-darker/40 p-4'
+          : 'grid gap-3 px-4 py-4 lg:grid-cols-[24px_60px_minmax(0,1fr)_180px]'
+      }
+    >
       <input
         type="checkbox"
         checked={checked}
@@ -169,13 +209,29 @@ function InboxRow({
         aria-label={`select ${title}`}
         className="mt-1 h-4 w-4 accent-[var(--color-accent)]"
       />
-      <div>
+      <div className={view === 'cards' ? 'hidden' : undefined}>
         <span className="inline-flex min-w-9 justify-center rounded border border-accent/40 bg-accent/10 px-2 py-1 text-xs font-semibold text-accent">
           {item.priority}
         </span>
       </div>
       <div className="min-w-0">
+        {view === 'cards' && item.thumbnailUrl && (
+          // Candidate URLs are untrusted external references; errors simply hide the preview.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={item.thumbnailUrl}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="mb-3 aspect-video w-full rounded object-cover"
+          />
+        )}
         <div className="flex flex-wrap items-center gap-2">
+          {view === 'cards' && (
+            <span className="inline-flex min-w-9 justify-center rounded border border-accent/40 bg-accent/10 px-2 py-1 text-xs font-semibold text-accent">
+              {item.priority}
+            </span>
+          )}
           <Link
             href={`/admin/review/${item.id}`}
             className="min-w-0 text-sm font-medium text-text-primary hover:text-accent"
@@ -190,7 +246,7 @@ function InboxRow({
           {item.duplicateOfId && (
             <span className="rounded border border-amber-400/30 px-1.5 py-0.5 text-xs text-amber-200">
               {'\u91cd\u590d'}{' '}
-              {item.duplicateScore ? `${Math.round(item.duplicateScore * 100)}%` : ''}
+              {item.duplicateScore !== null ? `${Math.round(item.duplicateScore * 100)}%` : ''}
             </span>
           )}
         </div>
@@ -229,7 +285,13 @@ function InboxRow({
           )}
         </div>
       </div>
-      <div className="flex items-start justify-between gap-3 lg:block lg:text-right">
+      <div
+        className={
+          view === 'cards'
+            ? 'col-span-2 flex items-start justify-between gap-3 border-t border-border-gold/30 pt-3'
+            : 'flex items-start justify-between gap-3 lg:block lg:text-right'
+        }
+      >
         <div>
           <p className="text-xs text-text-secondary">{draftStatusLabel[item.status]}</p>
           <p className="mt-1 text-xs text-text-muted">

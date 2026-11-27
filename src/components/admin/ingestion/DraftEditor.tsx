@@ -16,6 +16,7 @@ import {
   targetTypeLabel,
 } from './ingestion-display';
 import { AssetReviewList } from './AssetReviewList';
+import { formatHongKongDateTimeLocal } from '@/lib/ingestion/hong-kong-time';
 
 export interface DraftEditorAsset {
   id: string;
@@ -111,11 +112,23 @@ export interface DraftEditorData {
   }>;
 }
 
-function toLocalDateTime(value: string | null) {
-  if (!value) return '';
-  const date = new Date(value);
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+function initialFormValues(draft: DraftEditorData) {
+  return {
+    editorTitle: draft.editorTitle ?? draft.aiTitle ?? draft.originalTitle,
+    editorSummary: draft.editorSummary ?? draft.aiSummary ?? '',
+    editorContent: draft.editorContent ?? draft.aiContent ?? draft.originalContent ?? '',
+    editorSourceName: draft.editorSourceName ?? draft.originalSourceName,
+    editorOriginalUrl: draft.editorOriginalUrl ?? draft.originalUrl ?? '',
+    editorPublishedAt: formatHongKongDateTimeLocal(
+      draft.editorPublishedAt ?? draft.originalPublishedAt,
+    ),
+    editorCategory: draft.editorCategory ?? draft.aiCategory ?? '',
+    editorTags: (draft.editorTags.length ? draft.editorTags : draft.aiTags).join(', '),
+    editorRelatedContent: jsonText(draft.editorRelatedContent ?? draft.aiRelatedContent),
+    targetType: draft.targetType ?? draft.aiTargetType ?? '',
+    priority: draft.priority,
+    includeInTimeline: draft.includeInTimeline,
+  };
 }
 
 async function readApiError(response: Response) {
@@ -134,34 +147,51 @@ export function DraftEditor({ draft }: { draft: DraftEditorData }) {
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    let relatedContent: unknown = null;
-    try {
-      const rawRelated = String(form.get('editorRelatedContent') || '').trim();
-      relatedContent = rawRelated ? JSON.parse(rawRelated) : null;
-    } catch {
-      setMessage('\u5173\u8054\u5185\u5bb9\u5fc5\u987b\u662f\u6709\u6548 JSON');
+    const initial = initialFormValues(draft);
+    const payload: Record<string, unknown> = { version };
+    const textFields = [
+      'editorTitle',
+      'editorSummary',
+      'editorContent',
+      'editorSourceName',
+      'editorOriginalUrl',
+      'editorPublishedAt',
+      'editorCategory',
+    ] as const;
+    for (const field of textFields) {
+      const value = String(form.get(field) ?? '');
+      if (value !== initial[field]) payload[field] = value;
+    }
+    const rawTags = String(form.get('editorTags') ?? '');
+    if (rawTags !== initial.editorTags) {
+      payload.editorTags = rawTags
+        .split(/[,\n]/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+    const rawRelated = String(form.get('editorRelatedContent') ?? '').trim();
+    if (rawRelated !== initial.editorRelatedContent) {
+      try {
+        payload.editorRelatedContent = rawRelated ? JSON.parse(rawRelated) : null;
+      } catch {
+        setMessage('\u5173\u8054\u5185\u5bb9\u5fc5\u987b\u662f\u6709\u6548 JSON');
+        return;
+      }
+    }
+    const targetType = String(form.get('targetType') ?? '');
+    if (targetType !== initial.targetType) payload.targetType = targetType || null;
+    const priority = String(form.get('priority') ?? '');
+    if (priority !== initial.priority) payload.priority = priority;
+    const includeInTimeline = form.get('includeInTimeline') === 'on';
+    if (includeInTimeline !== initial.includeInTimeline) {
+      payload.includeInTimeline = includeInTimeline;
+    }
+    if (Object.keys(payload).length === 1) {
+      setMessage('\u6ca1\u6709\u9700\u8981\u4fdd\u5b58\u7684\u6539\u52a8');
       return;
     }
     setBusy(true);
     setMessage('');
-    const payload = {
-      version,
-      editorTitle: form.get('editorTitle'),
-      editorSummary: form.get('editorSummary'),
-      editorContent: form.get('editorContent'),
-      editorSourceName: form.get('editorSourceName'),
-      editorOriginalUrl: form.get('editorOriginalUrl'),
-      editorPublishedAt: form.get('editorPublishedAt'),
-      editorCategory: form.get('editorCategory'),
-      editorTags: String(form.get('editorTags') || '')
-        .split(/[,\n]/)
-        .map((item) => item.trim())
-        .filter(Boolean),
-      editorRelatedContent: relatedContent,
-      targetType: form.get('targetType') || null,
-      priority: form.get('priority'),
-      includeInTimeline: form.get('includeInTimeline') === 'on',
-    };
     try {
       const response = await fetch(`/api/admin/ingestion/drafts/${draft.id}`, {
         method: 'PATCH',
@@ -249,6 +279,7 @@ export function DraftEditor({ draft }: { draft: DraftEditorData }) {
   return (
     <div className="space-y-5">
       <ReviewActions
+        draftId={draft.id}
         status={status}
         version={version}
         publication={draft.publication}
@@ -292,6 +323,7 @@ export function DraftEditor({ draft }: { draft: DraftEditorData }) {
 type TransitionAction = 'start_review' | 'defer' | 'reject' | 'request_revision' | 'approve';
 
 function ReviewActions({
+  draftId,
   status,
   version,
   publication,
@@ -300,6 +332,7 @@ function ReviewActions({
   onTransition,
   onPublish,
 }: {
+  draftId: string;
   status: IngestionDraftStatus;
   version: number;
   publication: DraftEditorData['publication'];
@@ -322,6 +355,14 @@ function ReviewActions({
         )}
       </div>
       <div className="flex flex-wrap gap-2">
+        {!publishedHref && (
+          <Link
+            href={`/admin/review/${draftId}/preview`}
+            className="rounded-md border border-border-gold px-3 py-2 text-xs text-text-secondary hover:border-accent hover:text-accent"
+          >
+            {'\u53d1\u5e03\u524d\u9884\u89c8'}
+          </Link>
+        )}
         {publishedHref && (
           <Link
             href={publishedHref}
@@ -417,6 +458,7 @@ const inputClass =
   'mt-1 w-full rounded-md border border-border-gold bg-bg-darker px-3 py-2 text-sm text-text-primary outline-none focus:border-accent disabled:opacity-60';
 
 function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: boolean }) {
+  const initial = initialFormValues(draft);
   return (
     <section className="rounded-md border border-border-gold bg-bg-dark/45 p-4">
       <h3 className="mb-4 text-sm font-medium text-text-primary">
@@ -428,7 +470,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
           <input
             name="editorTitle"
             disabled={disabled}
-            defaultValue={draft.editorTitle ?? draft.aiTitle ?? draft.originalTitle}
+            defaultValue={initial.editorTitle}
             maxLength={500}
             className={inputClass}
           />
@@ -438,7 +480,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
           <textarea
             name="editorSummary"
             disabled={disabled}
-            defaultValue={draft.editorSummary ?? draft.aiSummary ?? ''}
+            defaultValue={initial.editorSummary}
             rows={5}
             maxLength={5000}
             className={inputClass}
@@ -449,7 +491,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
           <textarea
             name="editorContent"
             disabled={disabled}
-            defaultValue={draft.editorContent ?? draft.aiContent ?? draft.originalContent ?? ''}
+            defaultValue={initial.editorContent}
             rows={16}
             maxLength={100000}
             className={inputClass}
@@ -461,7 +503,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
             <input
               name="editorSourceName"
               disabled={disabled}
-              defaultValue={draft.editorSourceName ?? draft.originalSourceName}
+              defaultValue={initial.editorSourceName}
               maxLength={200}
               className={inputClass}
             />
@@ -471,7 +513,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
             <input
               name="editorOriginalUrl"
               disabled={disabled}
-              defaultValue={draft.editorOriginalUrl ?? draft.originalUrl ?? ''}
+              defaultValue={initial.editorOriginalUrl}
               maxLength={2048}
               className={inputClass}
             />
@@ -482,7 +524,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
               type="datetime-local"
               name="editorPublishedAt"
               disabled={disabled}
-              defaultValue={toLocalDateTime(draft.editorPublishedAt ?? draft.originalPublishedAt)}
+              defaultValue={initial.editorPublishedAt}
               className={inputClass}
             />
           </label>
@@ -491,7 +533,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
             <select
               name="targetType"
               disabled={disabled}
-              defaultValue={draft.targetType ?? draft.aiTargetType ?? ''}
+              defaultValue={initial.targetType}
               className={inputClass}
             >
               <option value="">{'\u8bf7\u9009\u62e9'}</option>
@@ -505,7 +547,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
             <select
               name="priority"
               disabled={disabled}
-              defaultValue={draft.priority}
+              defaultValue={initial.priority}
               className={inputClass}
             >
               {(['S', 'A', 'B', 'C'] as IngestionPriority[]).map((value) => (
@@ -520,7 +562,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
             <input
               name="editorCategory"
               disabled={disabled}
-              defaultValue={draft.editorCategory ?? draft.aiCategory ?? ''}
+              defaultValue={initial.editorCategory}
               maxLength={100}
               className={inputClass}
             />
@@ -531,7 +573,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
           <textarea
             name="editorTags"
             disabled={disabled}
-            defaultValue={(draft.editorTags.length ? draft.editorTags : draft.aiTags).join(', ')}
+            defaultValue={initial.editorTags}
             rows={2}
             className={inputClass}
           />
@@ -541,7 +583,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
           <textarea
             name="editorRelatedContent"
             disabled={disabled}
-            defaultValue={jsonText(draft.editorRelatedContent ?? draft.aiRelatedContent)}
+            defaultValue={initial.editorRelatedContent}
             rows={6}
             className={`${inputClass} font-mono text-xs`}
           />
@@ -551,7 +593,7 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
             type="checkbox"
             name="includeInTimeline"
             disabled={disabled}
-            defaultChecked={draft.includeInTimeline}
+            defaultChecked={initial.includeInTimeline}
             className="h-4 w-4 accent-[var(--color-accent)]"
           />
           {'\u53d1\u5e03\u540e\u8fdb\u5165\u9996\u9875\u65f6\u95f4\u7ebf'}
@@ -623,12 +665,20 @@ function DraftSourcePanel({ draft }: { draft: DraftEditorData }) {
       </section>
       {draft.duplicateOf && (
         <section className="rounded-md border border-amber-400/40 bg-amber-400/5 p-4 text-xs text-amber-100">
-          {'\u91cd\u590d\u5019\u9009\uff1a'}
-          {draft.duplicateOf.originalTitle} (
-          {draft.duplicateScore
-            ? `${Math.round(draft.duplicateScore * 100)}%`
-            : '\u672a\u8bc4\u5206'}
-          )
+          <p>{'\u91cd\u590d\u5019\u9009\uff1a'}</p>
+          <Link
+            href={`/admin/review/${draft.duplicateOf.id}`}
+            className="mt-2 block font-medium text-amber-50 underline decoration-amber-300/50 underline-offset-2"
+          >
+            {draft.duplicateOf.originalTitle} (
+            {draft.duplicateScore !== null
+              ? `${Math.round(draft.duplicateScore * 100)}%`
+              : '\u672a\u8bc4\u5206'}
+            )
+          </Link>
+          {draft.duplicateReason && (
+            <p className="mt-2 whitespace-pre-wrap text-amber-100/80">{draft.duplicateReason}</p>
+          )}
         </section>
       )}
     </aside>

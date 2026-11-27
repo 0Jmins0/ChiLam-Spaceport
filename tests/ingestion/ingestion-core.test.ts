@@ -12,6 +12,10 @@ import {
   normalizeIngestionUrl,
   resolveDraftValue,
 } from '../../src/lib/ingestion';
+import {
+  formatHongKongDateTimeLocal,
+  parseHongKongDateTime,
+} from '../../src/lib/ingestion/hong-kong-time';
 
 test('草稿状态机区分审核通过、发布中和发布成功', () => {
   assert.doesNotThrow(() =>
@@ -69,4 +73,16 @@ test('幂等键优先使用外部内容 ID 并保持稳定', () => {
   assert.equal(first, second);
   assert.equal(first.length, 64);
   assert.throws(() => createDraftIdempotencyKey({ sourceKey: 'mingpao' }), /稳定内容标识/);
+});
+
+test('发布时间输入固定按 Asia/Hong_Kong 解释并稳定往返', () => {
+  const parsed = parseHongKongDateTime('2026-11-28T09:15');
+  assert.equal(parsed.toISOString(), '2026-11-28T01:15:00.000Z');
+  assert.equal(formatHongKongDateTimeLocal(parsed), '2026-11-28T09:15');
+  assert.equal(formatHongKongDateTimeLocal('2026-11-27T18:30:00.000Z'), '2026-11-28T02:30');
+});
+
+test('香港发布时间拒绝无效日历日期', () => {
+  assert.throws(() => parseHongKongDateTime('2026-02-30T12:00'), /发布时间格式无效/);
+  assert.throws(() => parseHongKongDateTime('not-a-date'), /发布时间格式无效/);
 });

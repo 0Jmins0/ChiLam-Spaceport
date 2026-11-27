@@ -42,29 +42,42 @@ export default async function AdminReviewPage({ searchParams }: { searchParams: 
   const targetValue = first(raw.targetType);
   const priorityValue = first(raw.priority);
   const sourceId = first(raw.sourceId);
+  const platform = first(raw.platform)?.trim().slice(0, 100);
+  const view = first(raw.view) === 'cards' ? 'cards' : 'list';
   const searchText = first(raw.search)?.trim().slice(0, 200);
   const sort = first(raw.sort) || 'collected_desc';
   const status = enumValue(IngestionDraftStatus, statusValue);
   const targetType = enumValue(IngestionTargetType, targetValue);
   const priority = enumValue(IngestionPriority, priorityValue);
+  const conditions: Prisma.IngestionDraftWhereInput[] = [];
+  if (targetType) {
+    conditions.push({
+      OR: [{ targetType }, { targetType: null, aiTargetType: targetType }],
+    });
+  }
+  if (searchText) {
+    conditions.push({
+      OR: [
+        { originalTitle: { contains: searchText, mode: 'insensitive' } },
+        { aiTitle: { contains: searchText, mode: 'insensitive' } },
+        { editorTitle: { contains: searchText, mode: 'insensitive' } },
+        { originalSourceName: { contains: searchText, mode: 'insensitive' } },
+      ],
+    });
+  }
+  if (platform) {
+    conditions.push({
+      OR: [{ originalPlatform: platform }, { source: { platform } }],
+    });
+  }
   const where: Prisma.IngestionDraftWhereInput = {
     ...(status ? { status } : {}),
-    ...(targetType ? { targetType } : {}),
     ...(priority ? { priority } : {}),
     ...(sourceId ? { sourceId } : {}),
-    ...(searchText
-      ? {
-          OR: [
-            { originalTitle: { contains: searchText, mode: 'insensitive' } },
-            { aiTitle: { contains: searchText, mode: 'insensitive' } },
-            { editorTitle: { contains: searchText, mode: 'insensitive' } },
-            { originalSourceName: { contains: searchText, mode: 'insensitive' } },
-          ],
-        }
-      : {}),
+    ...(conditions.length ? { AND: conditions } : {}),
   };
 
-  const [drafts, totalCount, sources] = await Promise.all([
+  const [drafts, totalCount, sources, platformRows] = await Promise.all([
     prisma.ingestionDraft.findMany({
       where,
       orderBy: SORTS[sort as keyof typeof SORTS] || SORTS.collected_desc,
@@ -89,6 +102,12 @@ export default async function AdminReviewPage({ searchParams }: { searchParams: 
         duplicateScore: true,
         version: true,
         source: { select: { id: true, name: true, platform: true } },
+        assets: {
+          where: { type: 'IMAGE' },
+          orderBy: [{ isCover: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
+          take: 1,
+          select: { originalUrl: true },
+        },
         _count: { select: { assets: true } },
       },
     }),
@@ -98,6 +117,12 @@ export default async function AdminReviewPage({ searchParams }: { searchParams: 
       orderBy: { name: 'asc' },
       select: { id: true, name: true, platform: true },
     }),
+    prisma.ingestionSource.findMany({
+      where: { drafts: { some: {} } },
+      distinct: ['platform'],
+      orderBy: { platform: 'asc' },
+      select: { platform: true },
+    }),
   ]);
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const filterParams = {
@@ -105,8 +130,10 @@ export default async function AdminReviewPage({ searchParams }: { searchParams: 
     targetType: targetValue,
     priority: priorityValue,
     sourceId,
+    platform,
     search: searchText,
     sort,
+    view,
   };
   return (
     <>
@@ -117,10 +144,16 @@ export default async function AdminReviewPage({ searchParams }: { searchParams: 
           '\u67e5\u770b\u6765\u6e90\u3001AI \u5efa\u8bae\u3001\u91cd\u590d\u7ebf\u7d22\u548c\u5019\u9009\u7d20\u6750\uff1b\u4eba\u5de5\u4fdd\u5b58\u4e0d\u4f1a\u81ea\u52a8\u53d1\u5e03\u3002'
         }
       />
-      <ReviewFilters values={filterParams} sources={sources} />
+      <ReviewFilters
+        values={filterParams}
+        sources={sources}
+        platforms={platformRows.map((row) => row.platform)}
+      />
       <InboxList
+        view={view}
         items={drafts.map((draft) => ({
           ...draft,
+          thumbnailUrl: draft.assets[0]?.originalUrl || null,
           originalPublishedAt: draft.originalPublishedAt?.toISOString() || null,
           collectedAt: draft.collectedAt.toISOString(),
         }))}
