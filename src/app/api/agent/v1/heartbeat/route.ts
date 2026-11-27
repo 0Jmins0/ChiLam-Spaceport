@@ -41,6 +41,7 @@ export async function POST(request: NextRequest) {
     );
   }
   let requestId: string | null = null;
+  let requestLeaseToken: string | null = null;
   try {
     const auth = await verifyAgentRequest(request, 'heartbeat');
     const start = await beginAgentRequest(
@@ -53,6 +54,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ data: { requestId: start.requestId, duplicate: true } });
     }
     requestId = start.requestId;
+    requestLeaseToken = start.leaseToken;
     let value: unknown;
     try {
       value = JSON.parse(auth.rawBody);
@@ -61,7 +63,7 @@ export async function POST(request: NextRequest) {
     }
     const input = validateAgentHeartbeat(value);
     const heartbeat = await saveAgentHeartbeat(auth.credential.id, input);
-    await completeAgentRequest(requestId, 200);
+    await completeAgentRequest(requestId, 200, requestLeaseToken);
     return NextResponse.json({
       data: {
         requestId,
@@ -82,7 +84,9 @@ export async function POST(request: NextRequest) {
       error instanceof AgentHeartbeatError
         ? error.code
         : 'INTERNAL_ERROR';
-    if (requestId) await failAgentRequest(requestId, code, status).catch(() => undefined);
+    if (requestId && requestLeaseToken) {
+      await failAgentRequest(requestId, code, status, requestLeaseToken).catch(() => undefined);
+    }
     if (
       !(error instanceof AgentAuthError) &&
       !(error instanceof AgentRequestError) &&

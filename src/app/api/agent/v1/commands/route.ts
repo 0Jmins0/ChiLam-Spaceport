@@ -36,6 +36,7 @@ export async function GET(request: NextRequest) {
     );
   }
   let requestId: string | null = null;
+  let requestLeaseToken: string | null = null;
   try {
     const auth = await verifyAgentRequest(request, 'assets');
     const start = await beginAgentRequest(
@@ -48,11 +49,12 @@ export async function GET(request: NextRequest) {
       throw new AgentRequestError('REPLAY_DETECTED', 'Command poll request was already used');
     }
     requestId = start.requestId;
+    requestLeaseToken = start.leaseToken;
     const command =
       (await getNextAcquisitionCommand(auth.credential.id)) ??
       (await getNextPromotionCommand(auth.credential.id));
     await Promise.all([
-      completeAgentRequest(requestId, 200),
+      completeAgentRequest(requestId, 200, requestLeaseToken),
       prisma.agentCredential.update({
         where: { id: auth.credential.id },
         data: { lastUsedAt: new Date() },
@@ -66,7 +68,9 @@ export async function GET(request: NextRequest) {
       error instanceof AgentAuthError || error instanceof AgentRequestError
         ? error.code
         : 'INTERNAL_ERROR';
-    if (requestId) await failAgentRequest(requestId, code, status).catch(() => undefined);
+    if (requestId && requestLeaseToken) {
+      await failAgentRequest(requestId, code, status, requestLeaseToken).catch(() => undefined);
+    }
     if (!(error instanceof AgentAuthError) && !(error instanceof AgentRequestError)) {
       console.error('Agent command poll failed:', error);
     }

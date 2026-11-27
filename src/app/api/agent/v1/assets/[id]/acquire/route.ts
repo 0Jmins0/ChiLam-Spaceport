@@ -42,6 +42,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     );
   }
   let requestId: string | null = null;
+  let requestLeaseToken: string | null = null;
   try {
     const auth = await verifyAgentRequest(request, 'assets');
     let body: unknown;
@@ -58,6 +59,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         throw new AgentRequestError('REPLAY_DETECTED', 'Acquisition request was already used');
       }
       requestId = start.requestId;
+      requestLeaseToken = start.leaseToken;
       throw new IngestionValidationError('Request body must be valid JSON');
     }
     const start = await beginAgentRequest(
@@ -73,10 +75,11 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       throw new AgentRequestError('REPLAY_DETECTED', 'Acquisition request was already used');
     }
     requestId = start.requestId;
+    requestLeaseToken = start.leaseToken;
     const { id } = await params;
     const result = await completeAssetAcquisition(id, auth.credential.id, body);
     await Promise.all([
-      completeAgentRequest(requestId, 200),
+      completeAgentRequest(requestId, 200, requestLeaseToken),
       prisma.agentCredential.update({
         where: { id: auth.credential.id },
         data: { lastUsedAt: new Date() },
@@ -87,7 +90,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     const known = knownError(error);
     const status = known?.status ?? 500;
     const code = known?.code ?? 'INTERNAL_ERROR';
-    if (requestId) await failAgentRequest(requestId, code, status).catch(() => undefined);
+    if (requestId && requestLeaseToken) {
+      await failAgentRequest(requestId, code, status, requestLeaseToken).catch(() => undefined);
+    }
     if (!known) console.error('Agent asset acquisition completion failed:', error);
     const response = NextResponse.json(
       { error: { code, message: known?.message ?? 'Internal server error' } },

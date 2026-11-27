@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { AgentRequestStatus } from '../../src/generated/prisma/client';
 import example from '../../contracts/ingestion-v1.example.json';
+import {
+  decideAgentRequestRecovery,
+  getAgentRequestRecoveryTimeoutMs,
+} from '../../src/lib/agent/request-recovery';
 import { validateSubmissionStoredUrls } from '../../src/lib/agent/submission-policy';
 import { validateIngestionSubmission } from '../../src/lib/agent/validate';
 
@@ -34,6 +39,8 @@ test('agent route verifies signature before parsing and only persists drafts', (
   assert.ok(route.indexOf('verifyAgentRequest') < route.indexOf('JSON.parse'));
   assert.match(route, /INGESTION_AGENT_ENABLED/);
   assert.match(route, /beginAgentRequest/);
+  assert.match(route, /requestLeaseToken = start\.leaseToken/);
+  assert.match(route, /completeAgentRequest\(requestId, 201, requestLeaseToken\)/);
   assert.match(service, /targetType: null/);
   assert.match(service, /aiTitle: draft\.aiTitle/);
   assert.match(service, /aiCategory: draft\.aiCategory/);
@@ -41,6 +48,91 @@ test('agent route verifies signature before parsing and only persists drafts', (
   assert.match(service, /ingestionAsset\.create/);
   assert.doesNotMatch(service, /media\.create/);
   assert.ok(auth.indexOf('verifyAgentSignature') < auth.indexOf("scope: 'agent-api-credential'"));
+});
+
+test('agent request recovery is bounded and reconciles persisted drafts', () => {
+  const now = new Date('2026-11-28T12:00:00.000Z');
+  assert.equal(getAgentRequestRecoveryTimeoutMs(undefined), 120_000);
+  assert.equal(getAgentRequestRecoveryTimeoutMs('1'), 30_000);
+  assert.equal(getAgentRequestRecoveryTimeoutMs('99999'), 900_000);
+  assert.deepEqual(
+    decideAgentRequestRecovery(
+      {
+        status: AgentRequestStatus.RECEIVED,
+        receivedAt: new Date(now.getTime() - 10_000),
+        draftIds: [],
+      },
+      now,
+      120_000,
+    ),
+    { action: 'RETURN_IN_PROGRESS' },
+  );
+  assert.deepEqual(
+    decideAgentRequestRecovery(
+      {
+        status: AgentRequestStatus.RECEIVED,
+        receivedAt: new Date(now.getTime() - 121_000),
+        draftIds: [],
+      },
+      now,
+      120_000,
+    ),
+    { action: 'RECLAIM' },
+  );
+  assert.deepEqual(
+    decideAgentRequestRecovery(
+      {
+        status: AgentRequestStatus.RECEIVED,
+        receivedAt: now,
+        draftIds: ['draft-1'],
+      },
+      now,
+      120_000,
+    ),
+    { action: 'RECONCILE_ACCEPTED' },
+  );
+  assert.deepEqual(
+    decideAgentRequestRecovery(
+      {
+        status: AgentRequestStatus.ACCEPTED,
+        receivedAt: now,
+        draftIds: ['draft-1'],
+      },
+      now,
+      120_000,
+    ),
+    { action: 'RETURN_TERMINAL' },
+  );
+});
+
+test('request store uses compare-and-set leases for recovery and completion', () => {
+  const store = read('src/lib/agent/request-store.ts');
+  assert.match(store, /receivedAt: existing\.receivedAt/);
+  assert.match(store, /leaseToken: now\.toISOString\(\)/);
+  assert.match(store, /REQUEST_LEASE_LOST/);
+  assert.match(store, /leaseToken \? \{ receivedAt: new Date\(leaseToken\) \} : \{\}/);
+  assert.match(store, /draftIds: existing\.drafts\.map/);
+  assert.match(store, /decision\.action === 'RECONCILE_ACCEPTED'/);
+  assert.match(
+    store,
+    /status: AgentRequestStatus\.RECEIVED,[\s\S]*receivedAt: existing\.receivedAt/,
+  );
+});
+
+test('all agent routes pass the compare-and-set lease through completion and failure', () => {
+  for (const file of [
+    'src/app/api/agent/v1/ingest/route.ts',
+    'src/app/api/agent/v1/heartbeat/route.ts',
+    'src/app/api/agent/v1/config/route.ts',
+    'src/app/api/agent/v1/commands/route.ts',
+    'src/app/api/agent/v1/assets/[id]/acquire/route.ts',
+    'src/app/api/agent/v1/assets/[id]/complete/route.ts',
+  ]) {
+    const route = read(file);
+    assert.match(route, /requestLeaseToken = start\.leaseToken/, file);
+    assert.match(route, /completeAgentRequest\(requestId, \d+, requestLeaseToken\)/, file);
+    assert.match(route, /failAgentRequest\(requestId, code, status, requestLeaseToken\)/, file);
+  }
 });
 
 test('admin JSON import authenticates before reading the body', () => {

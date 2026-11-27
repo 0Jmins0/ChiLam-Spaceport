@@ -20,10 +20,27 @@ import {
   IngestionNotFoundError,
   IngestionValidationError,
 } from './draft-service';
+import {
+  decidePromotionCleanup,
+  executePromotionCleanup,
+  findPromotionUploadProvenance,
+  formatPromotionCommitFailure,
+  type PromotionCleanupResult,
+} from './promotion-compensation';
 import { canEditDraft, type DraftStatus } from './state-machine';
 
 const PROMOTION_LEASE_MS = 15 * 60 * 1000;
 const MAX_PROMOTION_ATTEMPTS = 5;
+
+export class PromotionCommitError extends Error {
+  constructor(
+    message: string,
+    readonly cleanup: PromotionCleanupResult,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
 
 export interface PromotionCompletionInput {
   success: boolean;
@@ -44,6 +61,32 @@ function mediaCategory(type: string): MediaCategory | undefined {
   if (type === 'VIDEO') return MediaCategory.VIDEO;
   if (type === 'AUDIO') return MediaCategory.AUDIO;
   return undefined;
+}
+
+function isMissingObjectError(error: unknown) {
+  if (!error || typeof error !== 'object') return false;
+  const value = error as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  return (
+    value.$metadata?.httpStatusCode === 404 ||
+    value.name === 'NotFound' ||
+    value.name === 'NoSuchKey' ||
+    value.Code === 'NoSuchKey'
+  );
+}
+
+function objectMatchesAsset(
+  object: Awaited<ReturnType<typeof headFile>>,
+  asset: { fileSize: number; mimeType: string; fileHash: string },
+) {
+  return (
+    object.contentLength === asset.fileSize &&
+    object.contentType === asset.mimeType &&
+    object.sha256 === asset.fileHash.toLowerCase()
+  );
 }
 
 export async function queueAssetPromotion(
@@ -225,6 +268,65 @@ async function markPromotionFailed(
   );
 }
 
+async function cleanupUploadedPromotionObject(
+  assetId: string,
+  credentialId: string,
+  objectKey: string,
+  leaseExpiresAt: string,
+): Promise<PromotionCleanupResult> {
+  try {
+    const [currentAsset, mediaReference, uploadAudits] = await Promise.all([
+      prisma.ingestionAsset.findUnique({
+        where: { id: assetId },
+        select: {
+          status: true,
+          promotionCredentialId: true,
+          promotionObjectKey: true,
+        },
+      }),
+      prisma.media.findFirst({
+        where: { url: getPublicUrl(objectKey) },
+        select: { id: true },
+      }),
+      prisma.ingestionAudit.findMany({
+        where: {
+          assetId,
+          actorType: IngestionActorType.AGENT,
+          agentCredentialId: credentialId,
+          action: IngestionAuditAction.ASSET_REVIEWED,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        select: { metadata: true },
+      }),
+    ]);
+    const objectExistedBeforeUpload = findPromotionUploadProvenance(
+      uploadAudits.map((audit) => audit.metadata),
+      objectKey,
+      leaseExpiresAt,
+    );
+    return executePromotionCleanup(
+      decidePromotionCleanup({
+        commandStillOwned: Boolean(
+          currentAsset?.status === IngestionAssetStatus.PROMOTION_FAILED &&
+          currentAsset.promotionCredentialId === credentialId &&
+          currentAsset.promotionObjectKey === objectKey,
+        ),
+        mediaReferenceExists: Boolean(mediaReference),
+        objectExistedBeforeUpload,
+      }),
+      () => deleteFile(objectKey),
+    );
+  } catch (error) {
+    return {
+      attempted: false,
+      deleted: false,
+      reason: 'UPLOAD_PROVENANCE_UNKNOWN',
+      error: `Safety check failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+    };
+  }
+}
+
 export async function getNextPromotionCommand(credentialId: string) {
   const asset = await claimPromotionAsset(credentialId);
   if (!asset) return null;
@@ -238,11 +340,44 @@ export async function getNextPromotionCommand(credentialId: string) {
     throw new IngestionValidationError('Claimed asset metadata is incomplete');
   }
   try {
+    let objectExistedBeforeUpload = false;
+    try {
+      const existingObject = await headFile(asset.promotionObjectKey);
+      objectExistedBeforeUpload = true;
+      if (
+        !objectMatchesAsset(existingObject, {
+          fileSize: asset.fileSize,
+          mimeType: asset.mimeType,
+          fileHash: asset.fileHash,
+        })
+      ) {
+        throw new IngestionConflictError(
+          'Promotion object key already exists with different metadata',
+        );
+      }
+    } catch (error) {
+      if (!isMissingObjectError(error)) throw error;
+    }
     const upload = await getPresignedIngestionUploadUrl({
       key: asset.promotionObjectKey,
       mimeType: asset.mimeType,
       fileSize: asset.fileSize,
       sha256: asset.fileHash,
+    });
+    await prisma.ingestionAudit.create({
+      data: {
+        draftId: asset.draftId,
+        assetId: asset.id,
+        actorType: IngestionActorType.AGENT,
+        agentCredentialId: credentialId,
+        action: IngestionAuditAction.ASSET_REVIEWED,
+        metadata: {
+          event: 'asset_promotion.upload_authorized',
+          objectKey: asset.promotionObjectKey,
+          leaseExpiresAt: asset.promotionLeaseExpiresAt?.toISOString() || null,
+          objectExistedBeforeUpload,
+        },
+      },
     });
     return {
       commandId: asset.id,
@@ -342,7 +477,12 @@ export async function completeAssetPromotion(
     if (failedVersion === null) {
       throw new IngestionConflictError('Promotion command lease changed before completion');
     }
-    await deleteFile(asset.promotionObjectKey).catch(() => undefined);
+    await cleanupUploadedPromotionObject(
+      asset.id,
+      credentialId,
+      asset.promotionObjectKey,
+      input.leaseExpiresAt,
+    );
     throw new IngestionConflictError('Promotion command lease expired');
   }
   const object = await headFile(asset.promotionObjectKey);
@@ -362,76 +502,165 @@ export async function completeAssetPromotion(
     if (failedVersion === null) {
       throw new IngestionConflictError('Promotion command lease changed before verification');
     }
-    await deleteFile(asset.promotionObjectKey).catch((error) => {
-      console.error('Failed to remove rejected ingestion asset from R2:', error);
-    });
+    await cleanupUploadedPromotionObject(
+      asset.id,
+      credentialId,
+      asset.promotionObjectKey,
+      input.leaseExpiresAt,
+    );
     throw new IngestionValidationError('Uploaded R2 object does not match approved asset metadata');
   }
 
-  return prisma.$transaction(
-    async (tx) => {
-      const current = await tx.ingestionAsset.findUniqueOrThrow({ where: { id: asset.id } });
-      if (current.status === IngestionAssetStatus.PROMOTED && current.promotedMediaId) {
-        return { assetId, mediaId: current.promotedMediaId, idempotent: true };
-      }
-      if (
-        current.status !== IngestionAssetStatus.PROMOTING ||
-        current.promotionCredentialId !== credentialId ||
-        current.promotionObjectKey !== input.objectKey ||
-        !current.promotionLeaseExpiresAt ||
-        current.promotionLeaseExpiresAt.toISOString() !== input.leaseExpiresAt
-      ) {
-        throw new IngestionConflictError('Promotion command changed before completion');
-      }
-      const media = await tx.media.create({
-        data: {
-          type: mediaType(current.type),
-          category: mediaCategory(current.type),
-          url: getPublicUrl(current.promotionObjectKey),
-          filename: current.promotionObjectKey.split('/').at(-1),
-          mimeType: current.mimeType,
-          size: current.fileSize,
-          width: current.width,
-          height: current.height,
-          duration: current.duration,
-          alt: current.caption,
-          caption: current.caption,
-          uploadedBy: current.reviewedById,
-        },
-      });
-      const completedAt = new Date();
-      await tx.ingestionAsset.update({
-        where: { id: current.id },
-        data: {
-          status: IngestionAssetStatus.PROMOTED,
-          promotedMediaId: media.id,
-          promotionCompletedAt: completedAt,
-          promotionLeaseExpiresAt: null,
-          promotionError: null,
-        },
-      });
-      const draft = await tx.ingestionDraft.update({
-        where: { id: current.draftId },
-        data: { version: { increment: 1 } },
-        select: { version: true },
-      });
-      await tx.ingestionAudit.create({
-        data: {
-          draftId: current.draftId,
-          assetId: current.id,
-          actorType: IngestionActorType.AGENT,
-          agentCredentialId: credentialId,
-          action: IngestionAuditAction.ASSET_PROMOTED,
-          draftVersion: draft.version,
-          metadata: {
-            mediaId: media.id,
-            objectKey: current.promotionObjectKey,
-            etag: object.etag,
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        const current = await tx.ingestionAsset.findUniqueOrThrow({ where: { id: asset.id } });
+        if (current.status === IngestionAssetStatus.PROMOTED && current.promotedMediaId) {
+          return { assetId, mediaId: current.promotedMediaId, idempotent: true };
+        }
+        if (
+          current.status !== IngestionAssetStatus.PROMOTING ||
+          current.promotionCredentialId !== credentialId ||
+          current.promotionObjectKey !== input.objectKey ||
+          !current.promotionLeaseExpiresAt ||
+          current.promotionLeaseExpiresAt.toISOString() !== input.leaseExpiresAt
+        ) {
+          throw new IngestionConflictError('Promotion command changed before completion');
+        }
+        const media = await tx.media.create({
+          data: {
+            type: mediaType(current.type),
+            category: mediaCategory(current.type),
+            url: getPublicUrl(current.promotionObjectKey),
+            filename: current.promotionObjectKey.split('/').at(-1),
+            mimeType: current.mimeType,
+            size: current.fileSize,
+            width: current.width,
+            height: current.height,
+            duration: current.duration,
+            alt: current.caption,
+            caption: current.caption,
+            uploadedBy: current.reviewedById,
           },
-        },
+        });
+        const completedAt = new Date();
+        await tx.ingestionAsset.update({
+          where: { id: current.id },
+          data: {
+            status: IngestionAssetStatus.PROMOTED,
+            promotedMediaId: media.id,
+            promotionCompletedAt: completedAt,
+            promotionLeaseExpiresAt: null,
+            promotionError: null,
+          },
+        });
+        const draft = await tx.ingestionDraft.update({
+          where: { id: current.draftId },
+          data: { version: { increment: 1 } },
+          select: { version: true },
+        });
+        await tx.ingestionAudit.create({
+          data: {
+            draftId: current.draftId,
+            assetId: current.id,
+            actorType: IngestionActorType.AGENT,
+            agentCredentialId: credentialId,
+            action: IngestionAuditAction.ASSET_PROMOTED,
+            draftVersion: draft.version,
+            metadata: {
+              mediaId: media.id,
+              objectKey: current.promotionObjectKey,
+              etag: object.etag,
+            },
+          },
+        });
+        return { assetId, mediaId: media.id, idempotent: false, draftVersion: draft.version };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  } catch (error) {
+    const current = await prisma.ingestionAsset.findUnique({
+      where: { id: asset.id },
+      select: {
+        status: true,
+        promotedMediaId: true,
+        promotionCredentialId: true,
+        promotionObjectKey: true,
+        promotionLeaseExpiresAt: true,
+      },
+    });
+    if (current?.status === IngestionAssetStatus.PROMOTED && current.promotedMediaId) {
+      return { assetId, mediaId: current.promotedMediaId, idempotent: true };
+    }
+    const commandStillOwned = Boolean(
+      current &&
+      current.status === IngestionAssetStatus.PROMOTING &&
+      current.promotionCredentialId === credentialId &&
+      current.promotionObjectKey === input.objectKey &&
+      current.promotionLeaseExpiresAt?.toISOString() === input.leaseExpiresAt,
+    );
+    if (!commandStillOwned) throw error;
+    const pendingFailureMessage = `${formatPromotionCommitFailure(error, {
+      attempted: false,
+      deleted: false,
+      reason: 'UPLOAD_PROVENANCE_UNKNOWN',
+      error: null,
+    })}; R2_CLEANUP_PENDING`;
+    let failedVersion: number | null;
+    try {
+      failedVersion = await markPromotionFailed(
+        asset.id,
+        asset.draftId,
+        credentialId,
+        asset.promotionLeaseExpiresAt,
+        pendingFailureMessage,
+        'asset_promotion.commit_failed',
+      );
+    } catch (fenceError) {
+      const cleanup: PromotionCleanupResult = {
+        attempted: false,
+        deleted: false,
+        reason: 'COMMAND_NO_LONGER_OWNED',
+        error: `State fence failed: ${
+          fenceError instanceof Error ? fenceError.message : 'unknown database error'
+        }`,
+      };
+      throw new PromotionCommitError(formatPromotionCommitFailure(error, cleanup), cleanup, {
+        cause: error,
       });
-      return { assetId, mediaId: media.id, idempotent: false, draftVersion: draft.version };
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-  );
+    }
+    if (failedVersion === null) {
+      const raced = await prisma.ingestionAsset
+        .findUnique({
+          where: { id: asset.id },
+          select: { status: true, promotedMediaId: true },
+        })
+        .catch(() => null);
+      if (raced?.status === IngestionAssetStatus.PROMOTED && raced.promotedMediaId) {
+        return { assetId, mediaId: raced.promotedMediaId, idempotent: true };
+      }
+      throw error;
+    }
+    const cleanup = await cleanupUploadedPromotionObject(
+      asset.id,
+      credentialId,
+      input.objectKey,
+      input.leaseExpiresAt,
+    );
+    const failureMessage = formatPromotionCommitFailure(error, cleanup);
+    await prisma.ingestionAsset
+      .updateMany({
+        where: {
+          id: asset.id,
+          status: IngestionAssetStatus.PROMOTION_FAILED,
+          promotionCredentialId: credentialId,
+          promotionObjectKey: input.objectKey,
+        },
+        data: { promotionError: failureMessage.slice(0, 2_000) },
+      })
+      .catch((recordError) => {
+        console.error('Failed to record final promotion cleanup result:', recordError);
+      });
+    throw new PromotionCommitError(failureMessage, cleanup, { cause: error });
+  }
 }

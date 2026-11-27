@@ -35,6 +35,7 @@ export async function GET(request: NextRequest) {
     );
   }
   let requestId: string | null = null;
+  let requestLeaseToken: string | null = null;
   try {
     const auth = await verifyAgentRequest(request, 'config');
     const start = await beginAgentRequest(
@@ -50,9 +51,10 @@ export async function GET(request: NextRequest) {
       });
     }
     requestId = start.requestId;
+    requestLeaseToken = start.leaseToken;
     const config = await getAgentRuntimeConfig();
     await Promise.all([
-      completeAgentRequest(requestId, 200),
+      completeAgentRequest(requestId, 200, requestLeaseToken),
       prisma.agentCredential.update({
         where: { id: auth.credential.id },
         data: { lastUsedAt: new Date() },
@@ -68,7 +70,9 @@ export async function GET(request: NextRequest) {
       error instanceof AgentAuthError || error instanceof AgentRequestError
         ? error.code
         : 'INTERNAL_ERROR';
-    if (requestId) await failAgentRequest(requestId, code, status).catch(() => undefined);
+    if (requestId && requestLeaseToken) {
+      await failAgentRequest(requestId, code, status, requestLeaseToken).catch(() => undefined);
+    }
     if (!(error instanceof AgentAuthError) && !(error instanceof AgentRequestError)) {
       console.error('Agent config read failed:', error);
     }

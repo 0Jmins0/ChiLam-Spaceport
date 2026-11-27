@@ -60,6 +60,7 @@ export async function POST(request: NextRequest) {
     );
   }
   let requestId: string | null = null;
+  let requestLeaseToken: string | null = null;
   try {
     const auth = await verifyAgentRequest(request, 'ingest');
     let value: unknown;
@@ -74,6 +75,7 @@ export async function POST(request: NextRequest) {
       );
       if (start.duplicate) return duplicateResponse(start);
       requestId = start.requestId;
+      requestLeaseToken = start.leaseToken;
       throw new AgentApiError('INVALID_JSON', 'Request body must be valid JSON');
     }
     const schemaVersion =
@@ -88,6 +90,7 @@ export async function POST(request: NextRequest) {
     );
     if (start.duplicate) return duplicateResponse(start);
     requestId = start.requestId;
+    requestLeaseToken = start.leaseToken;
 
     const validation = validateIngestionSubmission(value);
     if (!validation.success)
@@ -111,7 +114,7 @@ export async function POST(request: NextRequest) {
       requestId,
     });
     await Promise.all([
-      completeAgentRequest(requestId, 201),
+      completeAgentRequest(requestId, 201, requestLeaseToken),
       prisma.agentCredential.update({
         where: { id: auth.credential.id },
         data: { lastUsedAt: new Date() },
@@ -126,7 +129,9 @@ export async function POST(request: NextRequest) {
       error instanceof AgentApiError;
     const status = known ? error.status : 500;
     const code = known ? error.code : 'INTERNAL_ERROR';
-    if (requestId) await failAgentRequest(requestId, code, status).catch(() => undefined);
+    if (requestId && requestLeaseToken) {
+      await failAgentRequest(requestId, code, status, requestLeaseToken).catch(() => undefined);
+    }
     if (!known) console.error('Agent ingestion failed:', error);
     const response = NextResponse.json(
       {

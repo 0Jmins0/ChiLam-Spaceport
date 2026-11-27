@@ -6,6 +6,12 @@ import { fileURLToPath } from 'node:url';
 import example from '../../contracts/ingestion-v1.example.json';
 import { validateIngestionSubmission } from '../../src/lib/agent/validate';
 import { generateIngestionAssetKey } from '../../src/lib/r2';
+import {
+  decidePromotionCleanup,
+  executePromotionCleanup,
+  findPromotionUploadProvenance,
+  formatPromotionCommitFailure,
+} from '../../src/lib/ingestion/promotion-compensation';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const read = (relativePath: string) =>
@@ -52,12 +58,117 @@ test('promotion requires admin approval and verifies R2 before creating Media', 
   assert.ok(
     service.indexOf('headFile(asset.promotionObjectKey)') < service.indexOf('tx.media.create'),
   );
-  assert.match(service, /deleteFile\(asset\.promotionObjectKey\)/);
+  assert.match(service, /cleanupUploadedPromotionObject/);
+  assert.doesNotMatch(service, /deleteFile\(asset\.promotionObjectKey\)/);
   assert.match(service, /TransactionIsolationLevel\.Serializable/);
   assert.match(service, /ASSET_PROMOTED/);
   assert.match(service, /promotionLeaseExpiresAt\.toISOString\(\) !== input\.leaseExpiresAt/);
   assert.match(service, /asset_promotion\.lease_expired/);
   assert.match(service, /Completed promotion is not owned by this credential/);
+  assert.match(service, /asset_promotion\.upload_authorized/);
+  assert.match(service, /objectExistedBeforeUpload/);
+  assert.ok(service.indexOf('prisma.media.findFirst') < service.indexOf('deleteFile(objectKey)'));
+  assert.match(service, /currentAsset\?\.status === IngestionAssetStatus\.PROMOTION_FAILED/);
+  assert.match(service, /currentAsset\.promotionCredentialId === credentialId/);
+  assert.match(service, /currentAsset\.promotionObjectKey === objectKey/);
+  assert.ok(
+    service.lastIndexOf('markPromotionFailed(') <
+      service.lastIndexOf('const cleanup = await cleanupUploadedPromotionObject('),
+  );
+  assert.match(service, /asset_promotion\.commit_failed/);
+  assert.match(service, /R2_CLEANUP_PENDING/);
+});
+
+test('promotion cleanup only deletes a newly uploaded unreferenced owned object', async () => {
+  const eligible = decidePromotionCleanup({
+    commandStillOwned: true,
+    mediaReferenceExists: false,
+    objectExistedBeforeUpload: false,
+  });
+  assert.deepEqual(eligible, {
+    deleteObject: true,
+    reason: 'NEW_UNREFERENCED_OBJECT',
+  });
+  let deleteCalls = 0;
+  const cleanup = await executePromotionCleanup(eligible, async () => {
+    deleteCalls += 1;
+  });
+  assert.equal(deleteCalls, 1);
+  assert.equal(cleanup.deleted, true);
+
+  for (const decision of [
+    decidePromotionCleanup({
+      commandStillOwned: false,
+      mediaReferenceExists: false,
+      objectExistedBeforeUpload: false,
+    }),
+    decidePromotionCleanup({
+      commandStillOwned: true,
+      mediaReferenceExists: true,
+      objectExistedBeforeUpload: false,
+    }),
+    decidePromotionCleanup({
+      commandStillOwned: true,
+      mediaReferenceExists: false,
+      objectExistedBeforeUpload: true,
+    }),
+    decidePromotionCleanup({
+      commandStillOwned: true,
+      mediaReferenceExists: false,
+      objectExistedBeforeUpload: null,
+    }),
+  ]) {
+    const skipped = await executePromotionCleanup(decision, async () => {
+      deleteCalls += 1;
+    });
+    assert.equal(skipped.attempted, false);
+  }
+  assert.equal(deleteCalls, 1);
+});
+
+test('promotion cleanup records deletion failure without hiding the database error', async () => {
+  const cleanup = await executePromotionCleanup(
+    {
+      deleteObject: true,
+      reason: 'NEW_UNREFERENCED_OBJECT',
+    },
+    async () => {
+      throw new Error('R2 unavailable');
+    },
+  );
+  assert.equal(cleanup.deleted, false);
+  assert.equal(cleanup.error, 'R2 unavailable');
+  assert.equal(
+    formatPromotionCommitFailure(new Error('transaction rolled back'), cleanup),
+    'DB_COMMIT_FAILED: transaction rolled back; R2_CLEANUP_FAILED: R2 unavailable',
+  );
+});
+
+test('promotion upload provenance is tied to object key and lease', () => {
+  const records = [
+    {
+      event: 'asset_promotion.upload_authorized',
+      objectKey: 'images/ingestion/draft/asset.jpg',
+      leaseExpiresAt: '2026-11-28T12:15:00.000Z',
+      objectExistedBeforeUpload: false,
+    },
+  ];
+  assert.equal(
+    findPromotionUploadProvenance(
+      records,
+      'images/ingestion/draft/asset.jpg',
+      '2026-11-28T12:15:00.000Z',
+    ),
+    false,
+  );
+  assert.equal(
+    findPromotionUploadProvenance(
+      records,
+      'images/ingestion/draft/asset.jpg',
+      '2026-11-28T12:16:00.000Z',
+    ),
+    null,
+  );
 });
 
 test('promotion endpoints authenticate before reading or mutating data', () => {
