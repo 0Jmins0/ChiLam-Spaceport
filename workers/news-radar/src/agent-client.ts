@@ -100,7 +100,7 @@ export class AgentClient {
 
   async completeAsset<T>(
     assetId: string,
-    payload: { success: boolean; objectKey: string; error?: string },
+    payload: { success: boolean; objectKey: string; leaseExpiresAt: string; error?: string },
     options: AgentRequestOptions = {},
   ): Promise<T> {
     if (!assetId.trim()) throw new Error('Asset ID is required');

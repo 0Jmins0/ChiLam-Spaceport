@@ -128,7 +128,12 @@ test('signs asset completion against the encoded dynamic path', async () => {
   );
   await client.completeAsset(
     'asset id',
-    { success: false, objectKey: 'objects/a.jpg', error: 'failed' },
+    {
+      success: false,
+      objectKey: 'objects/a.jpg',
+      leaseExpiresAt: '2026-11-27T06:45:00.000Z',
+      error: 'failed',
+    },
     {
       timestamp: new Date('2026-11-27T06:30:00.000Z'),
       nonce: '22222222-2222-2222-2222-222222222222',
@@ -138,4 +143,5 @@ test('signs asset completion against the encoded dynamic path', async () => {
   assert.equal(captured?.url, 'https://example.test/api/agent/v1/assets/asset%20id/complete');
   assert.equal(captured?.init.method, 'POST');
   assert.match(String(captured?.init.body), /"success":false/);
+  assert.match(String(captured?.init.body), /"leaseExpiresAt":"2026-11-27T06:45:00.000Z"/);
 });

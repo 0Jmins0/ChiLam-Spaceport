@@ -28,6 +28,7 @@ const MAX_PROMOTION_ATTEMPTS = 5;
 export interface PromotionCompletionInput {
   success: boolean;
   objectKey: string;
+  leaseExpiresAt: string;
   error?: string;
 }
 
@@ -182,6 +183,7 @@ async function markPromotionFailed(
   assetId: string,
   draftId: string,
   credentialId: string,
+  leaseExpiresAt: Date | null,
   message: string,
   event: string,
 ) {
@@ -192,6 +194,7 @@ async function markPromotionFailed(
           id: assetId,
           status: IngestionAssetStatus.PROMOTING,
           promotionCredentialId: credentialId,
+          promotionLeaseExpiresAt: leaseExpiresAt,
         },
         data: {
           status: IngestionAssetStatus.PROMOTION_FAILED,
@@ -262,6 +265,7 @@ export async function getNextPromotionCommand(credentialId: string) {
       asset.id,
       asset.draftId,
       credentialId,
+      asset.promotionLeaseExpiresAt,
       message,
       'asset_promotion.presign_failed',
     );
@@ -274,7 +278,13 @@ export async function completeAssetPromotion(
   credentialId: string,
   input: PromotionCompletionInput,
 ) {
-  if (!input || typeof input.success !== 'boolean' || typeof input.objectKey !== 'string') {
+  if (
+    !input ||
+    typeof input.success !== 'boolean' ||
+    typeof input.objectKey !== 'string' ||
+    typeof input.leaseExpiresAt !== 'string' ||
+    !Number.isFinite(Date.parse(input.leaseExpiresAt))
+  ) {
     throw new IngestionValidationError('Invalid promotion completion payload');
   }
   const asset = await prisma.ingestionAsset.findUnique({ where: { id: assetId } });
@@ -285,7 +295,9 @@ export async function completeAssetPromotion(
   if (
     asset.status !== IngestionAssetStatus.PROMOTING ||
     asset.promotionCredentialId !== credentialId ||
-    asset.promotionObjectKey !== input.objectKey
+    asset.promotionObjectKey !== input.objectKey ||
+    !asset.promotionLeaseExpiresAt ||
+    asset.promotionLeaseExpiresAt.toISOString() !== input.leaseExpiresAt
   ) {
     throw new IngestionConflictError('Promotion command is not owned by this credential');
   }
@@ -299,14 +311,33 @@ export async function completeAssetPromotion(
       asset.id,
       asset.draftId,
       credentialId,
+      asset.promotionLeaseExpiresAt,
       errorMessage,
       'asset_promotion.worker_failed',
     );
+    if (draftVersion === null) {
+      throw new IngestionConflictError('Promotion command lease changed before failure report');
+    }
     return { assetId, mediaId: null, idempotent: false, draftVersion };
   }
 
   if (!asset.mimeType || !asset.fileSize || !asset.fileHash || !asset.promotionObjectKey) {
     throw new IngestionValidationError('Asset promotion metadata is incomplete');
+  }
+  if (asset.promotionLeaseExpiresAt <= new Date()) {
+    const failedVersion = await markPromotionFailed(
+      asset.id,
+      asset.draftId,
+      credentialId,
+      asset.promotionLeaseExpiresAt,
+      'Promotion command lease expired before completion',
+      'asset_promotion.lease_expired',
+    );
+    if (failedVersion === null) {
+      throw new IngestionConflictError('Promotion command lease changed before completion');
+    }
+    await deleteFile(asset.promotionObjectKey).catch(() => undefined);
+    throw new IngestionConflictError('Promotion command lease expired');
   }
   const object = await headFile(asset.promotionObjectKey);
   if (
@@ -314,16 +345,20 @@ export async function completeAssetPromotion(
     object.contentType !== asset.mimeType ||
     object.sha256 !== asset.fileHash.toLowerCase()
   ) {
-    await deleteFile(asset.promotionObjectKey).catch((error) => {
-      console.error('Failed to remove rejected ingestion asset from R2:', error);
-    });
-    await markPromotionFailed(
+    const failedVersion = await markPromotionFailed(
       asset.id,
       asset.draftId,
       credentialId,
+      asset.promotionLeaseExpiresAt,
       'Uploaded R2 object did not match approved asset metadata',
       'asset_promotion.verification_failed',
     );
+    if (failedVersion === null) {
+      throw new IngestionConflictError('Promotion command lease changed before verification');
+    }
+    await deleteFile(asset.promotionObjectKey).catch((error) => {
+      console.error('Failed to remove rejected ingestion asset from R2:', error);
+    });
     throw new IngestionValidationError('Uploaded R2 object does not match approved asset metadata');
   }
 
@@ -336,7 +371,9 @@ export async function completeAssetPromotion(
       if (
         current.status !== IngestionAssetStatus.PROMOTING ||
         current.promotionCredentialId !== credentialId ||
-        current.promotionObjectKey !== input.objectKey
+        current.promotionObjectKey !== input.objectKey ||
+        !current.promotionLeaseExpiresAt ||
+        current.promotionLeaseExpiresAt.toISOString() !== input.leaseExpiresAt
       ) {
         throw new IngestionConflictError('Promotion command changed before completion');
       }

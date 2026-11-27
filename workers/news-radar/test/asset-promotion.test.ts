@@ -48,7 +48,7 @@ class FakeAgent {
   private readonly nextCommand: AssetPromotionCommand | null;
   readonly completions: Array<{
     assetId: string;
-    payload: { success: boolean; objectKey: string; error?: string };
+    payload: { success: boolean; objectKey: string; leaseExpiresAt: string; error?: string };
     options?: AgentRequestOptions;
   }> = [];
 
@@ -64,7 +64,7 @@ class FakeAgent {
 
   async completeAsset<T>(
     assetId: string,
-    payload: { success: boolean; objectKey: string; error?: string },
+    payload: { success: boolean; objectKey: string; leaseExpiresAt: string; error?: string },
     options?: AgentRequestOptions,
   ): Promise<T> {
     this.completions.push({ assetId, payload, options });
@@ -139,8 +139,29 @@ test('polls one command, executes serially, reports success, and keeps the local
     assert.deepEqual(uploads, [png.length]);
     assert.equal(agent.completions.length, 1);
     assert.equal(agent.completions[0].payload.success, true);
+    assert.equal(agent.completions[0].payload.leaseExpiresAt, command().leaseExpiresAt);
     assert.match(agent.completions[0].options?.idempotencyKey ?? '', /^asset-success:/);
     assert.equal(existsSync(file), true);
+  });
+});
+
+test('rejects an expired lease before upload and reports the exact lease generation', async () => {
+  const expired = command({ leaseExpiresAt: '2020-01-01T00:00:00.000Z' });
+  await withRuntime(expired, 2, async ({ runtime, agent, queue, uploads }) => {
+    await runtime.pollOnce();
+    const job = queue.claim('asset_job', 'worker-a');
+    assert.ok(job);
+    const result = await runtime.process(job!);
+    queue.complete('asset_job', job!.id, 'worker-a', result);
+    assert.equal(result.uploaded, false);
+    assert.deepEqual(uploads, []);
+    assert.equal(agent.completions.length, 1);
+    assert.deepEqual(agent.completions[0].payload, {
+      success: false,
+      objectKey: expired.objectKey,
+      leaseExpiresAt: expired.leaseExpiresAt,
+      error: 'Promotion command lease expired before upload',
+    });
   });
 });
 

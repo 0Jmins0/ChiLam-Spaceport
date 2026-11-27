@@ -76,7 +76,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     const result = await completeAssetPromotion(
       id,
       auth.credential.id,
-      body as { success: boolean; objectKey: string; error?: string },
+      body as { success: boolean; objectKey: string; leaseExpiresAt: string; error?: string },
     );
     await Promise.all([
       completeAgentRequest(requestId, 200),

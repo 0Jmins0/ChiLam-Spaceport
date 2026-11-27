@@ -165,7 +165,7 @@ export class AssetPromotionRuntime {
     return result.inserted ? result.id : null;
   }
 
-  async process(job: QueueJob): Promise<{ assetId: string; objectKey: string; uploaded: true }> {
+  async process(job: QueueJob): Promise<{ assetId: string; objectKey: string; uploaded: boolean }> {
     if (job.kind !== ASSET_PROMOTION_JOB_KIND) {
       throw new Error(`Unsupported asset job kind: ${job.kind}`);
     }
@@ -181,13 +181,30 @@ export class AssetPromotionRuntime {
       'failureIdempotencyKey',
       200,
     );
+    if (Date.parse(command.leaseExpiresAt) <= Date.now()) {
+      await this.agent.completeAsset(
+        command.assetId,
+        {
+          success: false,
+          objectKey: command.objectKey,
+          leaseExpiresAt: command.leaseExpiresAt,
+          error: 'Promotion command lease expired before upload',
+        },
+        { idempotencyKey: failureIdempotencyKey },
+      );
+      return { assetId: command.assetId, objectKey: command.objectKey, uploaded: false };
+    }
     let file: Awaited<ReturnType<typeof openVerifiedCandidate>> | null = null;
     try {
       file = await openVerifiedCandidate(this.cacheRoot, command.localCacheKey, command.expected);
       await this.uploader.upload(file, command.upload);
       await this.agent.completeAsset(
         command.assetId,
-        { success: true, objectKey: command.objectKey },
+        {
+          success: true,
+          objectKey: command.objectKey,
+          leaseExpiresAt: command.leaseExpiresAt,
+        },
         { idempotencyKey: successIdempotencyKey },
       );
       return { assetId: command.assetId, objectKey: command.objectKey, uploaded: true };
@@ -197,7 +214,12 @@ export class AssetPromotionRuntime {
         try {
           await this.agent.completeAsset(
             command.assetId,
-            { success: false, objectKey: command.objectKey, error: message },
+            {
+              success: false,
+              objectKey: command.objectKey,
+              leaseExpiresAt: command.leaseExpiresAt,
+              error: message,
+            },
             { idempotencyKey: failureIdempotencyKey },
           );
         } catch (reportError) {

@@ -134,11 +134,12 @@ Completion body:
 ```json
 {
   "success": true,
-  "objectKey": "images/ingestion/draft-id/asset-id-a1b2c3d4e5f6a7b8.jpg"
+  "objectKey": "images/ingestion/draft-id/asset-id-a1b2c3d4e5f6a7b8.jpg",
+  "leaseExpiresAt": "2026-11-27T14:00:00.000Z"
 }
 ```
 
-On Worker failure, send `success: false` plus a bounded `error` string. A mismatched R2 object is rejected, marked `PROMOTION_FAILED`, and scheduled for administrator retry; no `Media` row is created. Repeated completion is idempotent after a successful promotion.
+`leaseExpiresAt` must exactly match the command. This binds completion to one lease generation and prevents an old command from completing a later claim by the same credential. The Worker rejects an expired lease before upload. On Worker failure, send `success: false` plus a bounded `error` string. A mismatched or expired R2 object is rejected, marked `PROMOTION_FAILED`, and scheduled for administrator retry; no `Media` row is created. Repeated completion is idempotent after a successful promotion.
 
 ## Secret handling
 
