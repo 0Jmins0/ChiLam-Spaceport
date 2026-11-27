@@ -17,6 +17,7 @@ Windows 本地资讯采编 Worker 骨架。运行时要求 Node.js 24，默认�
 - 仅回环地址可访问的 `/health` 和 `/metrics`，包括队列积压、Ollama 状态和 NVIDIA GPU 指标。
 - 可配置 RSS 2.0 / Atom 采集，支持 ETag、Last-Modified、304、来源断点和规范化 `ai_job`。
 - RSS 请求执行 URL 初筛、A/AAAA 全量检查、重定向逐跳复核、连接地址固定和 `remoteAddress` 校验。
+- 串行媒体晋升执行器：签名轮询命令、私有缓存复核、流式 PUT 和签名完成回报。
 
 RSS/Atom 来源只从 `config.json` 或 SQLite `source_state.metadata_json` 读取，代码不包含媒体名称、账号或 Feed 地址。配置示例默认禁用占位来源，管理员验证真实来源后才能启用。
 
@@ -26,14 +27,17 @@ RSS/Atom 来源只从 `config.json` 或 SQLite `source_state.metadata_json` 读�
 src/
   ai-tasks.ts       AI 任务 Schema 和提示模板
   agent-client.ts   Agent API 签名客户端
+  asset-promotion.ts 媒体晋升命令轮询、持久任务和完成回报
   database.ts       SQLite 连接、WAL 和迁移
   dedupe.ts         URL/哈希去重
   feed-parser.ts     零依赖 RSS 2.0 / Atom 常见字段解析
   metrics.ts        健康、积压和 GPU 指标
   ollama.ts         串行 Ollama Provider
+  presigned-upload.ts 严格 requiredHeaders 的无重定向 PUT
   queue.ts          持久任务队列
   rss-atom.ts        Feed 来源同步、调度、断点和 AI 入队
   safe-http.ts       DNS/重定向/连接固定 SSRF 防护
+  secure-cache.ts    cacheRoot 路径约束、文件/MIME/大小/哈希复核
   schema.ts         SQLite schema
   state.ts          来源状态和断点
   worker.ts         AI/outbox 队列运行时
@@ -65,6 +69,20 @@ $env:NEWS_RADAR_CONFIG = 'D:\Workspace\ChiLam-Spaceport\workers\news-radar\confi
 启动时配置会同步到 `source_state`。也可以由受控管理流程直接写入 `source_state`，但 `metadata_json` 必须包含 `adapter: "RSS_ATOM"`、URL、启用状态、间隔、超时和单次条目上限。`nextCheckAt`、最近结果、HTTP 状态、ETag、Last-Modified 和 checkpoint 由 Worker 维护，不应由采集内容覆盖。
 
 采集器只下载 Feed 本身，不自动抓取条目正文，不提交 Cookie、登录凭证，不绕过验证码、付费墙或访问控制。HTTP `401`、`403`、`407`、`451` 以及返回 HTML 的 Feed 入口记录为 `ACCESS_RESTRICTED`；HTTP `204`、空增量和 `304` 记录为无更新，不与访问受限混淆。
+
+### 媒体晋升
+
+`assetPromotion.enabled` 默认关闭。启用前必须创建一个仅供 Worker 服务账户访问的物理目录，并将 `cacheRoot` 指向该目录；`cacheRoot` 自身、父路径及候选文件路径不能经过 symlink、junction 或其他 reparse point。
+
+执行流程：
+
+1. 使用 fresh nonce 和幂等键签名轮询 `GET /api/agent/v1/commands`。
+2. 同一时间最多保留一个活跃 `asset_job`，避免并行读取或上传多个候选文件。
+3. 将 `localCacheKey` 作为 opaque relative key 解析到 `cacheRoot`，重新验证 regular file、MIME、精确大小和 SHA-256。
+4. 使用命令中的全部 `upload.requiredHeaders` 流式 PUT；客户端使用 `redirect: "manual"` 并拒绝任何 3xx。
+5. 成功时签名回报 `POST /api/agent/v1/assets/{id}/complete`。临时失败保留指数退避；最终失败回报截断错误并进入本地 `dead_letter`。
+
+执行器不会删除或移动本地候选文件。成功只记录在 `asset_job` 结果及服务端晋升状态中，缓存清理由后续独立、可审计的保留策略负责。
 
 本次实现没有安装 Ollama、下载模型、创建 Windows 服务或修改系统环境变量。启动前需由管理员另行确认 Ollama 和模型已就绪。
 
@@ -127,3 +145,6 @@ AI 结果只落在本地任务结果中。业务编排器应在验证、组装 i
 - Feed 仅允许标准端口 HTTP/HTTPS，禁止 URL 凭证；DNS 任一 A/AAAA 结果属于本机、内网、链路本地、保留或文档地址时整次请求失败。
 - 每次重定向重新执行 URL 与 DNS 检查；实际连接使用已检查地址，并验证 socket `remoteAddress` 与固定地址一致。
 - Feed XML 禁止 DTD/ENTITY，响应解压后受大小限制；当前零依赖解析器只接受 UTF-8/ASCII RSS 2.0 与 Atom。
+- `localCacheKey` 不被当作任意路径；绝对路径、驱动器、反斜杠、空段、`.`、`..`、symlink、junction 和 cacheRoot 逃逸全部拒绝。
+- 上传前文件句柄保持打开并重复检查文件状态；R2 服务端仍会在创建正式 `Media` 前再次 HEAD 校验大小、MIME 和 SHA-256。
+- Presigned PUT 只允许 HTTPS，不跟随重定向，不记录签名 URL，也不删除本地文件。

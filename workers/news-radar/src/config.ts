@@ -18,6 +18,8 @@ export interface RadarConfig {
   agent: {
     baseUrl: string;
     ingestPath: string;
+    commandsPath: string;
+    assetCompletePathTemplate: string;
     keyId: string;
     secretEnv: string;
     timeoutMs: number;
@@ -28,6 +30,14 @@ export interface RadarConfig {
     maxResponseBytes: number;
     userAgent: string;
     sources: FeedSourceConfig[];
+  };
+  assetPromotion: {
+    enabled: boolean;
+    cacheRoot: string;
+    pollIntervalMs: number;
+    maxAttempts: number;
+    maxErrorLength: number;
+    uploadTimeoutMs: number;
   };
 }
 
@@ -52,12 +62,22 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
   const configPath = resolve(path);
   const raw = readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '');
   const parsed = JSON.parse(raw) as RadarConfig;
+  parsed.agent.commandsPath ??= '/api/agent/v1/commands';
+  parsed.agent.assetCompletePathTemplate ??= '/api/agent/v1/assets/{id}/complete';
   parsed.feeds ??= {
     schedulerIntervalMs: 30_000,
     maxRedirects: 5,
     maxResponseBytes: 4 * 1024 * 1024,
     userAgent: 'ChiLam-News-Radar/0.2',
     sources: [],
+  };
+  parsed.assetPromotion ??= {
+    enabled: false,
+    cacheRoot: './cache/private-assets',
+    pollIntervalMs: 5_000,
+    maxAttempts: 5,
+    maxErrorLength: 1_000,
+    uploadTimeoutMs: 120_000,
   };
   parsed.pollIntervalMs = requirePositiveInteger(parsed.pollIntervalMs, 'pollIntervalMs');
   parsed.leaseTimeoutMs = requirePositiveInteger(parsed.leaseTimeoutMs, 'leaseTimeoutMs');
@@ -72,6 +92,15 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
     'ollama.maxAttemptsPerModel',
   );
   parsed.agent.timeoutMs = requirePositiveInteger(parsed.agent.timeoutMs, 'agent.timeoutMs');
+  if (!parsed.agent.commandsPath.startsWith('/')) {
+    throw new Error('agent.commandsPath must start with /');
+  }
+  if (
+    !parsed.agent.assetCompletePathTemplate.startsWith('/') ||
+    !parsed.agent.assetCompletePathTemplate.includes('{id}')
+  ) {
+    throw new Error('agent.assetCompletePathTemplate must contain {id} and start with /');
+  }
   parsed.feeds.schedulerIntervalMs = requirePositiveInteger(
     parsed.feeds.schedulerIntervalMs,
     'feeds.schedulerIntervalMs',
@@ -112,6 +141,31 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
       );
     }
   }
+  if (typeof parsed.assetPromotion.enabled !== 'boolean') {
+    throw new Error('assetPromotion.enabled must be a boolean');
+  }
+  if (!parsed.assetPromotion.cacheRoot.trim()) {
+    throw new Error('assetPromotion.cacheRoot is required');
+  }
+  parsed.assetPromotion.pollIntervalMs = requirePositiveInteger(
+    parsed.assetPromotion.pollIntervalMs,
+    'assetPromotion.pollIntervalMs',
+  );
+  parsed.assetPromotion.maxAttempts = requirePositiveInteger(
+    parsed.assetPromotion.maxAttempts,
+    'assetPromotion.maxAttempts',
+  );
+  parsed.assetPromotion.maxErrorLength = requirePositiveInteger(
+    parsed.assetPromotion.maxErrorLength,
+    'assetPromotion.maxErrorLength',
+  );
+  if (parsed.assetPromotion.maxErrorLength > 2_000) {
+    throw new Error('assetPromotion.maxErrorLength cannot exceed 2000');
+  }
+  parsed.assetPromotion.uploadTimeoutMs = requirePositiveInteger(
+    parsed.assetPromotion.uploadTimeoutMs,
+    'assetPromotion.uploadTimeoutMs',
+  );
   if (!parsed.workerId.trim()) throw new Error('workerId is required');
   if (!parsed.agent.ingestPath.startsWith('/'))
     throw new Error('agent.ingestPath must start with /');

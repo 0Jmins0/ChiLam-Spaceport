@@ -40,7 +40,10 @@ test('loads Windows UTF-8 BOM configuration files', () => {
   };
   try {
     writeFileSync(path, `\uFEFF${JSON.stringify(value)}`, 'utf8');
-    assert.equal(loadConfig(path).workerId, 'worker-1');
+    const loaded = loadConfig(path);
+    assert.equal(loaded.workerId, 'worker-1');
+    assert.equal(loaded.agent.commandsPath, '/api/agent/v1/commands');
+    assert.equal(loaded.assetPromotion.enabled, false);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -76,6 +79,7 @@ test('adds a disabled empty feed configuration for pre-P7.6 config files', () =>
     const loaded = loadConfig(path);
     assert.deepEqual(loaded.feeds.sources, []);
     assert.equal(loaded.feeds.maxRedirects, 5);
+    assert.equal(loaded.assetPromotion.cacheRoot, './cache/private-assets');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

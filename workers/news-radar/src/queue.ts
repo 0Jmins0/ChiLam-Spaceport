@@ -128,6 +128,18 @@ export class JobQueue {
     return row !== undefined;
   }
 
+  hasActiveKind(queue: QueueName, kind: string): boolean {
+    assertQueueName(queue);
+    const row = this.database.connection
+      .prepare(
+        `SELECT 1 FROM ${queue}
+         WHERE kind = ? AND status IN ('PENDING', 'RUNNING', 'RETRY')
+         LIMIT 1`,
+      )
+      .get(kind);
+    return row !== undefined;
+  }
+
   claim<T>(queue: QueueName, workerId: string, now = new Date()): QueueJob<T> | null {
     assertQueueName(queue);
     const timestamp = now.toISOString();

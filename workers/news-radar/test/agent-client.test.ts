@@ -59,3 +59,83 @@ test('rejects insecure non-loopback Agent URLs', () => {
     /HTTPS/,
   );
 });
+
+test('signs GET command polls with an empty body and fresh replay headers', async () => {
+  const captured: Array<{ url: string; init: RequestInit }> = [];
+  const fetchMock = (async (input: URL | RequestInfo, init?: RequestInit) => {
+    captured.push({ url: String(input), init: init ?? {} });
+    return new Response(JSON.stringify({ data: { command: null } }), { status: 200 });
+  }) as typeof fetch;
+  const client = new AgentClient(
+    {
+      baseUrl: 'https://example.test',
+      ingestPath: '/api/agent/v1/ingest',
+      commandsPath: '/api/agent/v1/commands',
+      keyId: 'key-1',
+      secret: 'secret-1',
+      timeoutMs: 1000,
+    },
+    fetchMock,
+  );
+  const timestamp = new Date('2026-11-27T06:00:00.000Z');
+  await client.pollCommands({
+    timestamp,
+    nonce: '11111111-1111-1111-1111-111111111111',
+    idempotencyKey: 'poll-1',
+  });
+  await client.pollCommands();
+
+  assert.equal(captured[0].url, 'https://example.test/api/agent/v1/commands');
+  assert.equal(captured[0].init.method, 'GET');
+  assert.equal(captured[0].init.body, undefined);
+  const first = new Headers(captured[0].init.headers);
+  const second = new Headers(captured[1].init.headers);
+  assert.equal(first.get('idempotency-key'), 'poll-1');
+  assert.equal(
+    first.get('x-agent-signature'),
+    createHmac('sha256', 'secret-1')
+      .update(
+        createCanonicalRequest({
+          method: 'GET',
+          path: '/api/agent/v1/commands',
+          timestamp: timestamp.toISOString(),
+          nonce: '11111111-1111-1111-1111-111111111111',
+          idempotencyKey: 'poll-1',
+          body: '',
+        }),
+      )
+      .digest('hex'),
+  );
+  assert.notEqual(second.get('x-agent-nonce'), first.get('x-agent-nonce'));
+  assert.notEqual(second.get('idempotency-key'), first.get('idempotency-key'));
+});
+
+test('signs asset completion against the encoded dynamic path', async () => {
+  let captured: { url: string; init: RequestInit } | undefined;
+  const client = new AgentClient(
+    {
+      baseUrl: 'https://example.test',
+      ingestPath: '/api/agent/v1/ingest',
+      assetCompletePathTemplate: '/api/agent/v1/assets/{id}/complete',
+      keyId: 'key-1',
+      secret: 'secret-1',
+      timeoutMs: 1000,
+    },
+    (async (input: URL | RequestInfo, init?: RequestInit) => {
+      captured = { url: String(input), init: init ?? {} };
+      return new Response(JSON.stringify({ data: { duplicate: false } }), { status: 200 });
+    }) as typeof fetch,
+  );
+  await client.completeAsset(
+    'asset id',
+    { success: false, objectKey: 'objects/a.jpg', error: 'failed' },
+    {
+      timestamp: new Date('2026-11-27T06:30:00.000Z'),
+      nonce: '22222222-2222-2222-2222-222222222222',
+      idempotencyKey: 'complete-1',
+    },
+  );
+  assert.equal(captured?.url, 'https://example.test/api/agent/v1/assets/asset%20id/complete');
+  assert.equal(captured?.init.method, 'POST');
+  assert.match(String(captured?.init.body), /"success":false/);
+});

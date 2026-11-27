@@ -5,6 +5,8 @@ export const AGENT_SIGNATURE_VERSION = 'v1';
 export interface AgentClientConfig {
   baseUrl: string;
   ingestPath: string;
+  commandsPath?: string;
+  assetCompletePathTemplate?: string;
   keyId: string;
   secret: string;
   timeoutMs: number;
@@ -12,6 +14,12 @@ export interface AgentClientConfig {
 
 export interface AgentSubmitOptions {
   idempotencyKey: string;
+  timestamp?: Date;
+  nonce?: string;
+}
+
+export interface AgentRequestOptions {
+  idempotencyKey?: string;
   timestamp?: Date;
   nonce?: string;
 }
@@ -68,16 +76,53 @@ export class AgentClient {
     this.fetchImpl = fetchImpl;
     this.baseUrl = assertAgentBaseUrl(config.baseUrl);
     if (!config.ingestPath.startsWith('/')) throw new Error('Agent ingestPath must start with /');
+    const commandsPath = config.commandsPath ?? '/api/agent/v1/commands';
+    const completionTemplate =
+      config.assetCompletePathTemplate ?? '/api/agent/v1/assets/{id}/complete';
+    if (!commandsPath.startsWith('/')) throw new Error('Agent commandsPath must start with /');
+    if (!completionTemplate.startsWith('/') || !completionTemplate.includes('{id}')) {
+      throw new Error('Agent assetCompletePathTemplate must contain {id} and start with /');
+    }
     if (!config.keyId || !config.secret) throw new Error('Agent keyId and secret are required');
   }
 
   async submit<T>(payload: unknown, options: AgentSubmitOptions): Promise<T> {
-    const body = JSON.stringify(payload);
+    return this.signedRequest<T>('POST', this.config.ingestPath, JSON.stringify(payload), options);
+  }
+
+  async pollCommands<T>(options: AgentRequestOptions = {}): Promise<T> {
+    const path = this.config.commandsPath ?? '/api/agent/v1/commands';
+    return this.signedRequest<T>('GET', path, '', {
+      ...options,
+      idempotencyKey: options.idempotencyKey ?? `command-poll:${randomUUID()}`,
+    });
+  }
+
+  async completeAsset<T>(
+    assetId: string,
+    payload: { success: boolean; objectKey: string; error?: string },
+    options: AgentRequestOptions = {},
+  ): Promise<T> {
+    if (!assetId.trim()) throw new Error('Asset ID is required');
+    const template = this.config.assetCompletePathTemplate ?? '/api/agent/v1/assets/{id}/complete';
+    const path = template.replace('{id}', encodeURIComponent(assetId));
+    return this.signedRequest<T>('POST', path, JSON.stringify(payload), {
+      ...options,
+      idempotencyKey: options.idempotencyKey ?? `asset-complete:${randomUUID()}`,
+    });
+  }
+
+  private async signedRequest<T>(
+    method: 'GET' | 'POST',
+    path: string,
+    body: string,
+    options: AgentRequestOptions & { idempotencyKey: string },
+  ): Promise<T> {
     const timestamp = (options.timestamp ?? new Date()).toISOString();
     const nonce = options.nonce ?? randomUUID();
     const signatureInput = {
-      method: 'POST',
-      path: this.config.ingestPath,
+      method,
+      path,
       timestamp,
       nonce,
       idempotencyKey: options.idempotencyKey,
@@ -87,10 +132,10 @@ export class AgentClient {
     const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
     timer.unref();
     try {
-      const response = await this.fetchImpl(new URL(this.config.ingestPath, this.baseUrl), {
-        method: 'POST',
+      const response = await this.fetchImpl(new URL(path, this.baseUrl), {
+        method,
         headers: {
-          'content-type': 'application/json',
+          ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
           'x-agent-key-id': this.config.keyId,
           'x-agent-timestamp': timestamp,
           'x-agent-nonce': nonce,
@@ -98,7 +143,7 @@ export class AgentClient {
           'x-agent-signature': signRequest(this.config.secret, signatureInput),
           'idempotency-key': options.idempotencyKey,
         },
-        body,
+        ...(method === 'POST' ? { body } : {}),
         signal: controller.signal,
       });
       const text = await response.text();

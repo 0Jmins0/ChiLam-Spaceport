@@ -1,4 +1,5 @@
 import { AgentClient } from '#src/agent-client';
+import { AssetPromotionRuntime } from '#src/asset-promotion';
 import { loadConfig } from '#src/config';
 import { RadarDatabase } from '#src/database';
 import { HealthService, NvidiaSmiGpuMetricsProvider } from '#src/metrics';
@@ -38,9 +39,14 @@ async function main(): Promise<void> {
   const agent = new AgentClient({ ...config.agent, secret });
   const worker = new NewsRadarWorker(config, database, queue, ollama, agent);
   const feeds = new RssAtomAdapter(config.feeds, queue, new StateStore(database));
+  const promotions = config.assetPromotion.enabled
+    ? new AssetPromotionRuntime(config.assetPromotion, agent, queue)
+    : null;
   worker.registerProcessor('fetch_job', (job) => feeds.process(job));
+  if (promotions) worker.registerProcessor('asset_job', (job) => promotions.process(job));
   await worker.start();
   await feeds.start();
+  if (promotions) await promotions.start();
   console.log(
     JSON.stringify({
       event: 'worker_started',
@@ -50,6 +56,7 @@ async function main(): Promise<void> {
   );
 
   const stop = async () => {
+    if (promotions) await promotions.stop();
     feeds.stop();
     await worker.stop();
     database.close();
