@@ -5,7 +5,7 @@ import { prisma } from '@/lib/db';
 import { decryptAgentCredentialSecret } from './credential-store';
 import { AGENT_SIGNATURE_VERSION, hashAgentBody, verifyAgentSignature } from './signature';
 
-const MAX_AGENT_BODY_BYTES = 12 * 1024 * 1024;
+export const MAX_AGENT_BODY_BYTES = 12 * 1024 * 1024;
 
 export class AgentAuthError extends Error {
   constructor(

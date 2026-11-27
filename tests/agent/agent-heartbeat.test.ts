@@ -85,3 +85,14 @@ test('operations page exposes heartbeat health without client-side secret data',
   assert.match(component, /queues/);
   assert.doesNotMatch(component, /secretCiphertext/);
 });
+
+test('runtime config endpoint is signed, scoped, and excludes secrets', () => {
+  const route = read('src/app/api/agent/v1/config/route.ts');
+  const config = read('src/lib/agent/runtime-config.ts');
+  assert.match(route, /INGESTION_AGENT_ENABLED/);
+  assert.match(route, /verifyAgentRequest\(request, 'config'\)/);
+  assert.match(route, /beginAgentRequest/);
+  assert.match(config, /cloudProviderEnabled: false/);
+  assert.match(config, /directPublicationAllowed: false/);
+  assert.doesNotMatch(config, /secret|credential|masterKey/i);
+});

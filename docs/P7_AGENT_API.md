@@ -153,3 +153,9 @@ Required server environment variables:
 - `INGESTION_AGENT_ENABLED=true` only after the endpoint and Worker are ready for the target environment
 
 Key rotation adds a new versioned master key and increments `AGENT_CREDENTIAL_KEY_VERSION`. Old versioned keys must remain available while credentials encrypted with them are active.
+
+## Runtime config and heartbeat
+
+`GET /api/agent/v1/config` requires the `config` scope and the same signed empty-body request headers. It returns only protocol versions, safe endpoint paths, size/count limits, Hong Kong timezone, heartbeat/poll recommendations, and the policy that cloud AI and direct publication are disabled. It never returns credentials, source secrets, or administrator settings.
+
+`POST /api/agent/v1/heartbeat` requires the `heartbeat` scope and schema version `heartbeat-v1`. The payload is field-whitelisted and bounded before one latest heartbeat row per credential is stored. It reports Worker identity/version, Ollama health and model, GPU utilization/memory/temperature, queue depth/failures, process uptime/memory, disk space, and one bounded error string. The administrator operations page treats a heartbeat older than five minutes as stale.
