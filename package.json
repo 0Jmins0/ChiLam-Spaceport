@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "prisma generate && next build",
     "start": "next start",
-    "test": "tsx tests/security/security-regressions.test.ts && tsx tests/ingestion/ingestion-core.test.ts && tsx tests/agent/agent-contract.test.ts && tsx tests/admin/admin-workbench.test.ts",
+    "test": "tsx tests/security/security-regressions.test.ts && tsx tests/ingestion/ingestion-core.test.ts && tsx tests/ingestion/publication.test.ts && tsx tests/agent/agent-contract.test.ts && tsx tests/admin/admin-workbench.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css}\"",

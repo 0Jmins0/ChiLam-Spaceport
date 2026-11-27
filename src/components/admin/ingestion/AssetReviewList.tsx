@@ -1,0 +1,230 @@
+'use client';
+
+import { useState } from 'react';
+import type { DraftEditorAsset } from './DraftEditor';
+
+interface Props {
+  draftId: string;
+  draftVersion: number;
+  assets: DraftEditorAsset[];
+  disabled: boolean;
+  onUpdated: (asset: DraftEditorAsset, version: number) => void;
+}
+
+const inputClass =
+  'mt-1 w-full rounded-md border border-border-gold bg-bg-darker px-2 py-2 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60';
+
+export function AssetReviewList(props: Props) {
+  return (
+    <section className="rounded-md border border-border-gold bg-bg-dark/45">
+      <div className="border-b border-border-gold/50 px-4 py-3">
+        <h3 className="text-sm font-medium text-text-primary">
+          {'\u5019\u9009\u7d20\u6750'} ({props.assets.length})
+        </h3>
+        <p className="mt-1 text-xs text-text-muted">
+          {
+            '\u6388\u6743\u4e0d\u660e\u7684\u7d20\u6750\u4e0d\u5f97\u664b\u5347\u6216\u53d1\u5e03\u3002'
+          }
+        </p>
+      </div>
+      {props.assets.length === 0 ? (
+        <p className="px-4 py-8 text-center text-sm text-text-muted">
+          {'\u6682\u65e0\u5019\u9009\u7d20\u6750'}
+        </p>
+      ) : (
+        <div className="grid gap-3 p-4 lg:grid-cols-2">
+          {props.assets.map((asset) => (
+            <AssetCard key={`${asset.id}:${props.draftVersion}`} {...props} asset={asset} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AssetCard({
+  draftId,
+  draftVersion,
+  asset,
+  disabled,
+  onUpdated,
+}: Props & { asset: DraftEditorAsset }) {
+  const [preview, setPreview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch(`/api/admin/ingestion/drafts/${draftId}/assets/${asset.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          draftVersion,
+          status: form.get('status'),
+          authorization: form.get('authorization'),
+          authorizationNote: form.get('authorizationNote'),
+          caption: form.get('caption'),
+          isCover: form.get('isCover') === 'on',
+          sortOrder: Number(form.get('sortOrder')),
+          rejectionReason: form.get('rejectionReason'),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok)
+        throw new Error(result.error?.message || result.error || '\u4fdd\u5b58\u5931\u8d25');
+      onUpdated(result.data.asset, result.data.draftVersion);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '\u4fdd\u5b58\u5931\u8d25');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="rounded-md border border-border-gold/60 bg-bg-darker/50 p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium text-text-primary">
+            {asset.type} | {asset.status}
+          </p>
+          <p className="mt-1 text-xs text-text-muted">
+            {asset.width && asset.height
+              ? `${asset.width}x${asset.height}`
+              : '\u5c3a\u5bf8\u672a\u77e5'}
+            {asset.fileSize ? ` | ${Math.round(asset.fileSize / 1024)} KB` : ''}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {asset.type === 'IMAGE' && (
+            <button
+              type="button"
+              onClick={() => setPreview((value) => !value)}
+              className="rounded border border-border-gold px-2 py-1 text-xs text-text-secondary"
+            >
+              {preview ? '\u9690\u85cf\u9884\u89c8' : '\u9884\u89c8'}
+            </button>
+          )}
+          <a
+            href={asset.originalUrl}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="rounded border border-border-gold px-2 py-1 text-xs text-accent"
+          >
+            {'\u539f\u59cb\u94fe\u63a5'}
+          </a>
+        </div>
+      </div>
+      {preview && asset.type === 'IMAGE' && (
+        <div className="mt-3 overflow-hidden rounded border border-border-gold/40 bg-black/30">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={asset.originalUrl}
+            alt={asset.caption || '\u5019\u9009\u7d20\u6750'}
+            referrerPolicy="no-referrer"
+            className="max-h-80 w-full object-contain"
+          />
+        </div>
+      )}
+      <p className="mt-3 break-all text-xs text-text-muted">
+        {asset.sourceName || '\u6765\u6e90\u672a\u8bb0\u5f55'}
+        {asset.author ? ` | ${asset.author}` : ''}
+      </p>
+      {asset.aiNotes && <p className="mt-2 text-xs text-text-muted">AI: {asset.aiNotes}</p>}
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="text-xs text-text-muted">
+          {'\u5ba1\u6838\u72b6\u6001'}
+          <select
+            name="status"
+            disabled={disabled || busy}
+            defaultValue={asset.status}
+            className={inputClass}
+          >
+            <option value="PENDING">PENDING</option>
+            <option value="APPROVED">APPROVED</option>
+            <option value="REJECTED">REJECTED</option>
+          </select>
+        </label>
+        <label className="text-xs text-text-muted">
+          {'\u6388\u6743\u72b6\u6001'}
+          <select
+            name="authorization"
+            disabled={disabled || busy}
+            defaultValue={asset.authorization}
+            className={inputClass}
+          >
+            <option value="UNKNOWN">UNKNOWN</option>
+            <option value="ALLOWED">ALLOWED</option>
+            <option value="EMBED_ONLY">EMBED_ONLY</option>
+            <option value="REFERENCE_ONLY">REFERENCE_ONLY</option>
+            <option value="PROHIBITED">PROHIBITED</option>
+          </select>
+        </label>
+        <label className="text-xs text-text-muted">
+          {'\u987a\u5e8f'}
+          <input
+            type="number"
+            name="sortOrder"
+            disabled={disabled || busy}
+            min={0}
+            max={10000}
+            defaultValue={asset.sortOrder}
+            className={inputClass}
+          />
+        </label>
+        <label className="flex items-end gap-2 pb-2 text-xs text-text-secondary">
+          <input
+            type="checkbox"
+            name="isCover"
+            disabled={disabled || busy}
+            defaultChecked={asset.isCover}
+            className="h-4 w-4 accent-[var(--color-accent)]"
+          />
+          {'\u8bbe\u4e3a\u5c01\u9762'}
+        </label>
+      </div>
+      <label className="mt-3 block text-xs text-text-muted">
+        {'\u56fe\u7247\u8bf4\u660e'}
+        <input
+          name="caption"
+          disabled={disabled || busy}
+          defaultValue={asset.caption || ''}
+          className={inputClass}
+        />
+      </label>
+      <label className="mt-3 block text-xs text-text-muted">
+        {'\u6388\u6743\u8bf4\u660e'}
+        <input
+          name="authorizationNote"
+          disabled={disabled || busy}
+          defaultValue={asset.authorizationNote || asset.copyrightNotice || ''}
+          className={inputClass}
+        />
+      </label>
+      <label className="mt-3 block text-xs text-text-muted">
+        {'\u62d2\u7edd\u539f\u56e0'}
+        <input
+          name="rejectionReason"
+          disabled={disabled || busy}
+          defaultValue={asset.rejectionReason || ''}
+          className={inputClass}
+        />
+      </label>
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <span className="text-xs text-red-200" role="status">
+          {message}
+        </span>
+        <button
+          type="submit"
+          disabled={disabled || busy}
+          className="rounded-md border border-border-gold px-3 py-2 text-xs text-text-secondary hover:border-accent hover:text-accent disabled:opacity-40"
+        >
+          {'\u4fdd\u5b58\u7d20\u6750\u5ba1\u6838'}
+        </button>
+      </div>
+    </form>
+  );
+}

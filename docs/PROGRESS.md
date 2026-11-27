@@ -1372,6 +1372,26 @@
 - [ ] `pnpm build`：Prisma generate、Next.js 编译和类型检查通过；本机缺少 `DATABASE_URL`，页面数据收集阶段停止
 - [x] 未执行 `prisma db seed`、数据库迁移、生产写入、部署或 main 合并
 
+### P7.2-P7.4 管理工作台、草稿审核与发布
+
+- [x] `/admin` 服务端权限保护、桌面/移动导航和真实 Dashboard 指标
+- [x] 独立 Ingestion Schema、保留数据 migration SQL 和 Prisma Client
+- [x] AI 审核收件箱、筛选、分页、批量开始审核/延后/拒绝
+- [x] 草稿详情编辑、人工字段优先、乐观锁、版本快照和审计
+- [x] 候选素材授权、封面、排序、说明和审核状态管理
+- [x] NewsArticle、SocialPost、Interview 幂等事务发布
+- [x] Tag、ContentRelation、TimelineEvent 和已晋升 Media 关联
+- [x] 发布失败补偿、15 分钟超时认领恢复和重试
+- [x] P7 自动测试 28/28、TypeScript、增量 ESLint 通过
+- [ ] 候选文件正式 R2 晋升尚未实现，保留到 P7.7
+- [ ] 完整 build 仍需独立测试数据库；本机缺少 `DATABASE_URL`
+
+### 阶段 Git 记录补充
+
+- `6360bd3 feat(ingestion): add isolated draft data model`
+- `772044e feat(agent): define signed ingestion v1 contract`
+- `d6ed1f9 feat(admin): add protected operations workbench`
+
 ### 当前下一步
 
-进入 P7.2 管理员工作台和 P7.3 草稿审核数据层；每阶段继续独立测试和提交。
+进入 P7.5 Agent 接收 API、管理员 JSON 导入和 Windows News Radar Worker。Ollama 安装、模型下载和 Windows 服务配置仍需单独确认。

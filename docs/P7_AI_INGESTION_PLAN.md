@@ -90,10 +90,10 @@ P7.1 必须完成：
 
 ```text
 /admin                    概览和待办
-/admin/inbox              AI 待审核收件箱
-/admin/inbox/[id]         草稿编辑、素材和发布
-/admin/sources            来源配置
-/admin/runs               采集运行及错误
+/admin/review             AI 待审核收件箱
+/admin/review/[id]        草稿编辑、素材和发布
+/admin/operations         来源、采集运行及错误
+/admin/content            现有内容与待办入口
 /admin/import             JSON 导入和预检
 /admin/audit              操作审计
 /admin/notifications      站内通知
@@ -277,23 +277,26 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 
 ### P7.2 管理员工作台
 
-- [ ] `/admin` 服务端权限保护
-- [ ] 后台布局和导航入口
-- [ ] 真实 Dashboard 指标
-- [ ] 桌面和移动端体验
+- [x] `/admin` 服务端权限保护
+- [x] 后台布局和导航入口
+- [x] 真实 Dashboard 指标
+- [x] 桌面和移动端响应式骨架
 
 ### P7.3 草稿审核
 
-- [ ] Ingestion Schema 和迁移
-- [ ] Inbox、筛选、批量操作
-- [ ] 草稿编辑器、版本和审计
-- [ ] 候选素材元数据
+- [x] Ingestion Schema 和保留数据迁移文件
+- [x] Inbox、筛选、分页和批量操作
+- [x] 草稿编辑器、乐观锁、版本快照和审计
+- [x] 候选素材元数据、授权及人工审核
 
 ### P7.4 幂等发布
 
-- [ ] NewsArticle / SocialPost / Interview 发布
-- [ ] Tag、ContentRelation、Media
-- [ ] 并发保护、失败状态和重试
+- [x] NewsArticle / SocialPost / Interview 发布
+- [x] Tag、ContentRelation 和已晋升 Media 关联
+- [x] 并发保护、失败状态、超时认领恢复和幂等重试
+- [ ] 候选文件正式 R2 晋升，保留至 P7.7
+
+当前验收记录（2026-11-27）：P7 自动测试 28/28 通过，TypeScript 与 P7 增量 ESLint 通过。完整 ESLint 仍只有既有脚本 9 个 `no-explicit-any` 错误；生产构建完成 Prisma Client、Next.js 编译和 TypeScript 后，因本机无 `DATABASE_URL` 在页面数据收集阶段停止。未执行迁移或生产数据库操作。
 
 ### P7.5 Agent 与本地 Worker
 

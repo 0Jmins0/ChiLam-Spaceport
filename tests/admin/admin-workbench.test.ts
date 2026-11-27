@@ -19,10 +19,7 @@ test('/admin layout 在渲染管理数据前执行服务端管理员鉴权', () 
 });
 
 test('桌面和移动用户菜单只为 ADMIN 显示管理工作台入口', () => {
-  for (const file of [
-    'src/components/auth/UserMenu.tsx',
-    'src/components/layout/MobileNav.tsx',
-  ]) {
+  for (const file of ['src/components/auth/UserMenu.tsx', 'src/components/layout/MobileNav.tsx']) {
     const source = read(file);
     assert.match(source, /user\.role === ['"]ADMIN['"]/);
     assert.match(source, /href=['"]\/admin['"]/);
@@ -36,4 +33,51 @@ test('Dashboard 指标来自 ingestion 数据模型且不含硬编码模拟值',
   assert.match(source, /prisma\.ingestionSource\.count/);
   assert.match(source, /prisma\.ingestionRun\.findMany/);
   assert.doesNotMatch(source, /mock|placeholder|Math\.random/i);
+});
+
+test('草稿保存和状态接口先鉴权，并通过乐观锁服务写入', () => {
+  const draftRoute = read('src/app/api/admin/ingestion/drafts/[id]/route.ts');
+  const transitionRoute = read('src/app/api/admin/ingestion/drafts/[id]/transition/route.ts');
+  const service = read('src/lib/ingestion/draft-service.ts');
+
+  for (const source of [draftRoute, transitionRoute]) {
+    assert.ok(source.indexOf('verifyAdmin(request)') < source.indexOf('request.json()'));
+  }
+  assert.match(service, /where:\s*\{ id: draftId, version: input\.version \}/);
+  assert.match(service, /IngestionDraftRevision\.create|ingestionDraftRevision\.create/);
+  assert.match(service, /ingestionAudit\.create/);
+  assert.match(service, /Serializable/);
+});
+
+test('review inbox and detail editor use persisted ingestion data', () => {
+  const inbox = read('src/app/admin/review/page.tsx');
+  const detail = read('src/app/admin/review/[id]/page.tsx');
+  const editor = read('src/components/admin/ingestion/DraftEditor.tsx');
+  assert.match(inbox, /prisma\.ingestionDraft\.findMany/);
+  assert.match(detail, /prisma\.ingestionDraft\.findUnique/);
+  assert.match(editor, /api\/admin\/ingestion\/drafts\/\$\{draft\.id\}/);
+  assert.match(editor, /editorRelatedContent/);
+  assert.doesNotMatch(inbox, /AdminEmptyState/);
+});
+
+test('asset review is admin-only, versioned, and audited', () => {
+  const route = read('src/app/api/admin/ingestion/drafts/[id]/assets/[assetId]/route.ts');
+  const service = read('src/lib/ingestion/asset-service.ts');
+  assert.ok(route.indexOf('verifyAdmin(request)') < route.indexOf('request.json()'));
+  assert.match(service, /draftVersion/);
+  assert.match(service, /version:\s*\{ increment: 1 \}/);
+  assert.match(service, /ASSET_REVIEWED/);
+  assert.match(service, /\['PROMOTING', 'PROMOTED'\]/);
+});
+
+test('publish endpoint requires admin and uses the idempotent publication service', () => {
+  const route = read('src/app/api/admin/ingestion/drafts/[id]/publish/route.ts');
+  const service = read('src/lib/ingestion/publication/service.ts');
+  assert.ok(route.indexOf('verifyAdmin(request)') < route.indexOf('request.json()'));
+  assert.match(route, /publishDraft\(/);
+  assert.match(service, /publicationKey/);
+  assert.match(service, /IngestionPublicationStatus\.PUBLISHED/);
+  assert.match(service, /TransactionIsolationLevel\.Serializable/);
+  assert.match(service, /STALE_PUBLICATION_MS/);
+  assert.match(service, /STALE_CLAIM/);
 });
