@@ -144,6 +144,7 @@ GET  /api/agent/v1/config
 POST /api/agent/v1/ingest        草稿或仅运行记录
 POST /api/agent/v1/heartbeat
 GET  /api/agent/v1/commands
+POST /api/agent/v1/assets/{id}/acquire
 POST /api/agent/v1/assets/{id}/complete
 POST /api/admin/ingestion/import
 ```
@@ -200,13 +201,13 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 
 由于不新增私有 Bucket，候选文件默认留在本地 D 盘：
 
-1. Worker 保存候选文件并进行图片分析。
-2. 网站保存来源 URL、哈希、尺寸、分类和授权状态。
-3. 管理员通过来源 URL 或原文页面预览。
-4. “批准并发布”后创建一次性素材晋升任务。
-5. Worker 获取单对象、短时有效的正式 R2 presigned PUT。
-6. Worker 上传管理员确认可用的素材。
-7. 网站验证对象后完成正式数据库发布。
+1. RSS/Atom 只发现候选素材 URL、MIME 和来源页面，不自动下载。
+2. 网站以 `UNKNOWN` 授权状态保存候选元数据，管理员通过来源 URL 或原文页面核实。
+3. 管理员将素材标记为 `APPROVED + ALLOWED` 后，显式创建下载分析任务。
+4. Worker 在租约内安全下载，验证魔数、大小和尺寸，写入本地内容寻址私有缓存。
+5. Ollama 仅分析图片内容和相关性，不推断摄影师、版权或授权状态。
+6. 管理员确认最终素材后创建独立晋升任务，Worker 获取短时 R2 presigned PUT 并上传。
+7. 网站通过 R2 HEAD 校验对象后创建正式 `Media`，再由发布事务关联正式内容。
 
 `UNKNOWN` 素材不能自动晋升；管理员必须确认可用授权状态或选择合法嵌入。
 
@@ -272,7 +273,7 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 
 验收门：游客和 USER 无法创建正式内容；隐藏内容不从任何公开入口泄露。
 
-当前验收记录（2026-11-27）：安全回归测试 8/8、TypeScript 类型检查及本次变更增量 ESLint 均通过。`next build` 已通过 Prisma Client 生成、Next.js 编译和类型检查，但本机未配置 `DATABASE_URL`，在页面数据收集阶段停止；未读取生产环境变量，也未执行数据库迁移。完整环境构建验收保留到独立测试数据库可用后完成。
+当前验收记录（2026-11-27）：安全回归测试 8/8、TypeScript 类型检查及本次变更增量 ESLint 均通过。使用不可达的本地虚拟 `DATABASE_URL` 完成 `pnpm build`，包括 Prisma Client 生成、Next.js 编译、类型检查、页面数据收集和 42 个静态页面生成；未读取生产环境变量，也未执行数据库迁移。
 
 ### P7.2 管理员工作台
 
@@ -296,7 +297,7 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] 并发保护、失败状态、超时认领恢复和幂等重试
 - [x] 管理员批准后的候选文件正式 R2 晋升、租约绑定及失败补偿
 
-当前验收记录（2026-11-27）：P7 自动测试 28/28 通过，TypeScript 与 P7 增量 ESLint 通过。完整 ESLint 仍只有既有脚本 9 个 `no-explicit-any` 错误；生产构建完成 Prisma Client、Next.js 编译和 TypeScript 后，因本机无 `DATABASE_URL` 在页面数据收集阶段停止。未执行迁移或生产数据库操作。
+当前验收记录（2026-11-27）：P7 自动测试已并入根项目 66 项回归测试并全部通过，TypeScript 与 P7 增量 ESLint 通过。完整 ESLint 仍只有既有脚本 9 个 `no-explicit-any` 错误；生产构建已使用不可达的本地虚拟数据库地址完整通过。未执行迁移或生产数据库操作。
 
 ### P7.5 Agent 与本地 Worker
 
@@ -318,9 +319,11 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 ### P7.7 媒体和通知
 
 - [x] 本地候选媒体安全缓存边界和串行晋升执行器
+- [x] RSS/Atom 候选媒体元数据发现、去重和数量上限
+- [x] 管理员授权后的安全下载、内容寻址缓存和 Ollama 图片分类
 - [x] 授权确认、短时签名上传、R2 HEAD 校验和正式 Media 创建
 - [x] S 级、官方、失败、积压及发布失败站内通知与手动日报
-- [ ] 合法来源媒体发现、下载和图片 AI 分类接入
+- [ ] 经项目所有者确认的真实来源媒体联调和授权流程验收
 
 ### P7.8 回溯验收
 
@@ -329,7 +332,7 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [ ] Windows 重启及无人登录测试
 - [ ] 性能、清理、备份和恢复演练
 
-当前实施记录（2026-11-27）：根项目回归测试 60 项通过，Worker 回归测试 55 项通过；根项目与 Worker TypeScript、P7 定向 ESLint、Prettier、Prisma format/validate/generate 均通过。所有 Prisma 变更仅生成 additive migration 文件，未连接或迁移生产数据库。204/304 无更新以 `SUCCESS + 0` 计数写入运行记录；已禁用来源的残留任务不提交成功记录。真实来源、真实 Ollama、Windows Service、重启无人登录、完整自然周回溯和媒体下载仍未执行。
+当前实施记录（2026-11-27）：根项目回归测试 66 项、Worker 回归测试 75 项全部通过；根项目与 Worker TypeScript、P7 定向 ESLint、Prettier、Prisma format/validate/generate 和 `pnpm build` 均通过。所有 Prisma 变更仅生成 additive migration 文件，未连接或迁移生产数据库。Worker 已具备审批后图片下载、20MiB 硬上限、逐跳 SSRF 校验、JPEG/PNG/GIF/WebP 魔数及尺寸验证、内容寻址私有缓存、单任务 Ollama 图片分析和租约幂等回调。真实来源、真实 Ollama、Windows Service、重启无人登录和完整自然周回溯仍未执行。
 
 ## 16. 测试策略
 

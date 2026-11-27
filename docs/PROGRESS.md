@@ -1,6 +1,6 @@
 # 开发进度记录
 
-## 当前阶段: P6 用户反馈迭代（P6.1 + P6.2 + P6.3 + P6.4 + P6.5 + P6.6 + P6.8 + P6.10 + P6.11 + P6.12 + P6.13 + P6.15 + P6.16 + P6.17 + P6.19 + P6.20 + P6.21 + P6.22 + P6.23 + P6.24 + P6.25 + P6.26 + P6.27 + P6.28 已完成）
+## 当前阶段: P7 管理员工作台与 AI 自动资讯采编（核心链路完成，P7.8 环境验收待执行）
 
 ---
 
@@ -1402,9 +1402,11 @@
 - [x] RSS/Atom 安全采集、ETag/Last-Modified、七天窗口及 AI 草稿闭环
 - [x] Agent config/heartbeat 服务端端点、管理员健康展示及已验证来源下发
 - [x] 候选媒体本地安全缓存、签名命令、R2 晋升、租约绑定和正式 Media 校验
+- [x] RSS/Atom 候选媒体元数据发现、去重和每条上限 20 项
+- [x] 管理员确认授权后的安全下载、图片魔数及尺寸验证、内容寻址缓存和 Ollama 图片分类
 - [x] S 级、官方、来源失败、积压、发布失败通知及手动日报
 - [x] Worker 定时心跳、远程来源同步和成功/无更新/失败/访问受限运行上报
-- [ ] 合法来源候选媒体发现和图片分类接入
+- [ ] 项目所有者确认真实媒体来源后进行授权下载和图片分类联调
 
 ### P7 阶段 Git 记录补充
 
@@ -1425,16 +1427,19 @@
 - `edf5637 feat(agent): publish verified feed configuration`
 - `a53f245 feat(worker): complete operations reporting loop`
 - `9016293 feat(admin): add ingestion audit timeline`
+- `0d76812 feat(worker): discover feed media candidates`
+- `f1bbf6f feat(ingestion): add authorized asset acquisition`
+- `6aabc22 feat(worker): acquire and classify approved assets`
 
 ### 当前验证与下一步
 
-- [x] 根项目回归测试 60 项通过
-- [x] Worker 回归测试 55 项通过
+- [x] 根项目回归测试 66/66 通过
+- [x] Worker 回归测试 75/75 通过
 - [x] 根项目与 Worker TypeScript 通过
 - [x] P7 定向 ESLint、Prettier 和 diff check 通过
 - [x] Prisma format、validate、generate 通过，使用虚拟本地 URL，未连接数据库
-- [ ] 完整 build 仍需独立测试数据库；不得使用生产凭证代替
+- [x] `pnpm build` 使用不可达的本地虚拟 `DATABASE_URL` 完整通过，未连接真实数据库
 - [ ] Ollama 安装、模型下载、真实来源、一周回溯和 Windows 服务/重启验收待用户确认
 - [ ] additive migrations 尚未执行；生产数据库和部署均未操作
 
-下一步进入 P7.8 独立测试环境验收，并在用户确认后准备 Ollama、模型、真实来源和 Windows Service。合法来源媒体发现及图片 AI 分类仍需单独实现和验证。
+下一步进入 P7.8 独立测试环境验收，并在用户确认后准备 additive migrations、Ollama、模型、真实来源和 Windows Service。媒体代码链路已完成，但真实来源授权、实际图片下载和本地模型结果仍需在独立环境验证。
