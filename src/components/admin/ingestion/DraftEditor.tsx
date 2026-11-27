@@ -35,6 +35,8 @@ export interface DraftEditorAsset {
   aiIsRelevant: boolean | null;
   aiConfidence: number | null;
   aiNotes: string | null;
+  aiModel: string | null;
+  aiProcessedAt: string | null;
   status: string;
   isCover: boolean;
   sortOrder: number;
@@ -45,6 +47,10 @@ export interface DraftEditorAsset {
   promotionObjectKey: string | null;
   promotionAttemptCount: number;
   promotionLeaseExpiresAt: string | null;
+  acquisitionStatus: string;
+  acquisitionError: string | null;
+  acquisitionAttemptCount: number;
+  acquisitionLeaseExpiresAt: string | null;
 }
 
 export interface DraftEditorData {

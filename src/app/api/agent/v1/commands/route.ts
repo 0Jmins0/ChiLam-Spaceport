@@ -6,6 +6,7 @@ import {
   completeAgentRequest,
   failAgentRequest,
 } from '@/lib/agent/request-store';
+import { getNextAcquisitionCommand } from '@/lib/ingestion/acquisition-service';
 import { getNextPromotionCommand } from '@/lib/ingestion/promotion-service';
 import { prisma } from '@/lib/db';
 
@@ -47,7 +48,9 @@ export async function GET(request: NextRequest) {
       throw new AgentRequestError('REPLAY_DETECTED', 'Command poll request was already used');
     }
     requestId = start.requestId;
-    const command = await getNextPromotionCommand(auth.credential.id);
+    const command =
+      (await getNextAcquisitionCommand(auth.credential.id)) ??
+      (await getNextPromotionCommand(auth.credential.id));
     await Promise.all([
       completeAgentRequest(requestId, 200),
       prisma.agentCredential.update({

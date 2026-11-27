@@ -181,6 +181,14 @@ enum IngestionAssetAuthorization {
   PROHIBITED
 }
 
+enum IngestionAssetAcquisitionStatus {
+  NOT_REQUESTED
+  QUEUED
+  ACQUIRING
+  READY
+  FAILED
+}
+
 enum IngestionRunStatus {
   RUNNING
   SUCCEEDED
@@ -971,14 +979,15 @@ model AgentCredential {
   createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  createdBy       User?                    @relation("AgentCredentialCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  revokedBy       User?                    @relation("AgentCredentialRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
-  requests        AgentRequest[]
-  runs            IngestionRun[]
-  audits          IngestionAudit[]
-  revisions       IngestionDraftRevision[]
-  promotionAssets IngestionAsset[]         @relation("IngestionAssetPromotionCredential")
-  heartbeat       AgentHeartbeat?
+  createdBy         User?                    @relation("AgentCredentialCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  revokedBy         User?                    @relation("AgentCredentialRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  requests          AgentRequest[]
+  runs              IngestionRun[]
+  audits            IngestionAudit[]
+  revisions         IngestionDraftRevision[]
+  promotionAssets   IngestionAsset[]         @relation("IngestionAssetPromotionCredential")
+  acquisitionAssets IngestionAsset[]         @relation("IngestionAssetAcquisitionCredential")
+  heartbeat         AgentHeartbeat?
 
   @@index([status, expiresAt])
   @@map("agent_credentials")
@@ -1196,53 +1205,64 @@ model IngestionPublication {
 
 /// 候选素材在审核通过前不创建正式 Media。
 model IngestionAsset {
-  id                      String                      @id @default(cuid())
-  draftId                 String                      @map("draft_id")
-  type                    IngestionAssetType
-  originalUrl             String                      @map("original_url")
-  normalizedUrl           String?                     @map("normalized_url")
-  localObjectKey          String?                     @map("local_object_key")
-  fileHash                String?                     @map("file_hash")
-  perceptualHash          String?                     @map("perceptual_hash")
-  mimeType                String?                     @map("mime_type")
-  fileSize                Int?                        @map("file_size")
-  width                   Int?
-  height                  Int?
-  duration                Float?
-  sourceName              String?                     @map("source_name")
-  author                  String?
-  copyrightNotice         String?                     @map("copyright_notice")
-  authorization           IngestionAssetAuthorization @default(UNKNOWN)
-  authorizationNote       String?                     @map("authorization_note")
-  aiCategory              String?                     @map("ai_category")
-  aiIsRelevant            Boolean?                    @map("ai_is_relevant")
-  aiConfidence            Float?                      @map("ai_confidence")
-  aiNotes                 String?                     @map("ai_notes")
-  status                  IngestionAssetStatus        @default(PENDING)
-  reviewedById            String?                     @map("reviewed_by_id")
-  reviewedAt              DateTime?                   @map("reviewed_at") @db.Timestamptz(3)
-  rejectionReason         String?                     @map("rejection_reason")
-  isCover                 Boolean                     @default(false) @map("is_cover")
-  sortOrder               Int                         @default(0) @map("sort_order")
-  caption                 String?
-  promotedMediaId         String?                     @unique @map("promoted_media_id")
-  promotionError          String?                     @map("promotion_error")
-  promotionObjectKey      String?                     @unique @map("promotion_object_key")
-  promotionCredentialId   String?                     @map("promotion_credential_id")
-  promotionRequestedAt    DateTime?                   @map("promotion_requested_at") @db.Timestamptz(3)
-  promotionStartedAt      DateTime?                   @map("promotion_started_at") @db.Timestamptz(3)
-  promotionLeaseExpiresAt DateTime?                   @map("promotion_lease_expires_at") @db.Timestamptz(3)
-  promotionCompletedAt    DateTime?                   @map("promotion_completed_at") @db.Timestamptz(3)
-  promotionAttemptCount   Int                         @default(0) @map("promotion_attempt_count")
-  createdAt               DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt               DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                        String                          @id @default(cuid())
+  draftId                   String                          @map("draft_id")
+  type                      IngestionAssetType
+  originalUrl               String                          @map("original_url")
+  normalizedUrl             String?                         @map("normalized_url")
+  localObjectKey            String?                         @map("local_object_key")
+  fileHash                  String?                         @map("file_hash")
+  perceptualHash            String?                         @map("perceptual_hash")
+  mimeType                  String?                         @map("mime_type")
+  fileSize                  Int?                            @map("file_size")
+  width                     Int?
+  height                    Int?
+  duration                  Float?
+  sourceName                String?                         @map("source_name")
+  author                    String?
+  copyrightNotice           String?                         @map("copyright_notice")
+  authorization             IngestionAssetAuthorization     @default(UNKNOWN)
+  authorizationNote         String?                         @map("authorization_note")
+  aiCategory                String?                         @map("ai_category")
+  aiIsRelevant              Boolean?                        @map("ai_is_relevant")
+  aiConfidence              Float?                          @map("ai_confidence")
+  aiNotes                   String?                         @map("ai_notes")
+  aiModel                   String?                         @map("ai_model")
+  aiProcessedAt             DateTime?                       @map("ai_processed_at") @db.Timestamptz(3)
+  status                    IngestionAssetStatus            @default(PENDING)
+  reviewedById              String?                         @map("reviewed_by_id")
+  reviewedAt                DateTime?                       @map("reviewed_at") @db.Timestamptz(3)
+  rejectionReason           String?                         @map("rejection_reason")
+  isCover                   Boolean                         @default(false) @map("is_cover")
+  sortOrder                 Int                             @default(0) @map("sort_order")
+  caption                   String?
+  promotedMediaId           String?                         @unique @map("promoted_media_id")
+  promotionError            String?                         @map("promotion_error")
+  promotionObjectKey        String?                         @unique @map("promotion_object_key")
+  promotionCredentialId     String?                         @map("promotion_credential_id")
+  promotionRequestedAt      DateTime?                       @map("promotion_requested_at") @db.Timestamptz(3)
+  promotionStartedAt        DateTime?                       @map("promotion_started_at") @db.Timestamptz(3)
+  promotionLeaseExpiresAt   DateTime?                       @map("promotion_lease_expires_at") @db.Timestamptz(3)
+  promotionCompletedAt      DateTime?                       @map("promotion_completed_at") @db.Timestamptz(3)
+  promotionAttemptCount     Int                             @default(0) @map("promotion_attempt_count")
+  acquisitionStatus         IngestionAssetAcquisitionStatus @default(NOT_REQUESTED) @map("acquisition_status")
+  acquisitionCredentialId   String?                         @map("acquisition_credential_id")
+  acquisitionRequestedAt    DateTime?                       @map("acquisition_requested_at") @db.Timestamptz(3)
+  acquisitionStartedAt      DateTime?                       @map("acquisition_started_at") @db.Timestamptz(3)
+  acquisitionLeaseExpiresAt DateTime?                       @map("acquisition_lease_expires_at") @db.Timestamptz(3)
+  acquisitionCompletedAt    DateTime?                       @map("acquisition_completed_at") @db.Timestamptz(3)
+  acquisitionAttemptCount   Int                             @default(0) @map("acquisition_attempt_count")
+  acquisitionError          String?                         @map("acquisition_error")
+  createdAt                 DateTime                        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                 DateTime                        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  draft               IngestionDraft      @relation(fields: [draftId], references: [id], onDelete: Cascade)
-  reviewedBy          User?               @relation("IngestionAssetReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
-  promotedMedia       Media?              @relation("IngestionPromotedMedia", fields: [promotedMediaId], references: [id], onDelete: Restrict)
-  promotionCredential AgentCredential?    @relation("IngestionAssetPromotionCredential", fields: [promotionCredentialId], references: [id], onDelete: SetNull)
-  audits              IngestionAudit[]
-  notifications       AdminNotification[]
+  draft                 IngestionDraft      @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  reviewedBy            User?               @relation("IngestionAssetReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  promotedMedia         Media?              @relation("IngestionPromotedMedia", fields: [promotedMediaId], references: [id], onDelete: Restrict)
+  promotionCredential   AgentCredential?    @relation("IngestionAssetPromotionCredential", fields: [promotionCredentialId], references: [id], onDelete: SetNull)
+  acquisitionCredential AgentCredential?    @relation("IngestionAssetAcquisitionCredential", fields: [acquisitionCredentialId], references: [id], onDelete: SetNull)
+  audits                IngestionAudit[]
+  notifications         AdminNotification[]
 
   @@unique([draftId, normalizedUrl])
   @@unique([draftId, fileHash])
@@ -1252,6 +1272,8 @@ model IngestionAsset {
   @@index([authorization, status])
   @@index([status, promotionLeaseExpiresAt])
   @@index([promotionCredentialId, status])
+  @@index([acquisitionStatus, acquisitionLeaseExpiresAt])
+  @@index([acquisitionCredentialId, acquisitionStatus])
   @@map("ingestion_assets")
 }
 

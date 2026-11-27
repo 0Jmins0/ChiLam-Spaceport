@@ -1,5 +1,6 @@
 import {
   IngestionActorType,
+  IngestionAssetAcquisitionStatus,
   IngestionAssetAuthorization,
   IngestionAssetStatus,
   IngestionAuditAction,
@@ -76,6 +77,12 @@ export async function reviewIngestionAsset(
       if (!asset) throw new IngestionNotFoundError('Asset not found');
       if (['PROMOTING', 'PROMOTED'].includes(asset.status))
         throw new IngestionConflictError('Promoted asset cannot be edited');
+      if (
+        asset.acquisitionStatus === IngestionAssetAcquisitionStatus.QUEUED ||
+        asset.acquisitionStatus === IngestionAssetAcquisitionStatus.ACQUIRING
+      ) {
+        throw new IngestionConflictError('Asset acquisition is in progress');
+      }
 
       if (input.isCover)
         await tx.ingestionAsset.updateMany({

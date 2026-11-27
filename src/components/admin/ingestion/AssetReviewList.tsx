@@ -63,7 +63,15 @@ function AssetCard({
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const locked = disabled || ['PROMOTING', 'PROMOTED'].includes(asset.status);
+  const acquisitionLocked = ['QUEUED', 'ACQUIRING'].includes(asset.acquisitionStatus);
+  const locked = disabled || ['PROMOTING', 'PROMOTED'].includes(asset.status) || acquisitionLocked;
+  const canAcquire =
+    !disabled &&
+    asset.status === 'APPROVED' &&
+    asset.authorization === 'ALLOWED' &&
+    asset.type === 'IMAGE' &&
+    !asset.localObjectKey &&
+    ['NOT_REQUESTED', 'FAILED'].includes(asset.acquisitionStatus);
   const canPromote =
     !disabled &&
     ['APPROVED', 'PROMOTION_FAILED'].includes(asset.status) &&
@@ -128,12 +136,53 @@ function AssetCard({
     }
   }
 
+  async function acquire() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch(
+        `/api/admin/ingestion/drafts/${draftId}/assets/${asset.id}/acquire`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ draftVersion }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          result.error?.message ||
+            result.error ||
+            '\u4e0b\u8f7d\u5206\u6790\u8bf7\u6c42\u5931\u8d25',
+        );
+      }
+      onUpdated(result.data.asset, result.data.draftVersion);
+      setMessage(
+        result.data.idempotent
+          ? '\u7d20\u6750\u5df2\u5728\u961f\u5217\u4e2d\u6216\u5df2\u6709\u5b8c\u6574\u7f13\u5b58'
+          : '\u5df2\u6392\u961f\uff0c\u7b49\u5f85\u672c\u5730 Worker \u4e0b\u8f7d\u5e76\u5206\u6790',
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : '\u4e0b\u8f7d\u5206\u6790\u8bf7\u6c42\u5931\u8d25',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <form onSubmit={submit} className="rounded-md border border-border-gold/60 bg-bg-darker/50 p-3">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-text-primary">
             {asset.type} | {asset.status}
+          </p>
+          <p className="mt-1 text-xs text-text-muted">
+            {'\u4e0b\u8f7d\u5206\u6790'}: {asset.acquisitionStatus}
+            {asset.acquisitionAttemptCount > 0
+              ? ` | ${asset.acquisitionAttemptCount} \u6b21\u5c1d\u8bd5`
+              : ''}
           </p>
           <p className="mt-1 text-xs text-text-muted">
             {asset.width && asset.height
@@ -178,6 +227,12 @@ function AssetCard({
         {asset.author ? ` | ${asset.author}` : ''}
       </p>
       {asset.aiNotes && <p className="mt-2 text-xs text-text-muted">AI: {asset.aiNotes}</p>}
+      {asset.aiModel && (
+        <p className="mt-1 text-xs text-text-muted">
+          {asset.aiModel}
+          {asset.aiProcessedAt ? ` | ${new Date(asset.aiProcessedAt).toLocaleString()}` : ''}
+        </p>
+      )}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="text-xs text-text-muted">
           {'\u5ba1\u6838\u72b6\u6001'}
@@ -264,6 +319,18 @@ function AssetCard({
           {'\u664b\u5347\u5931\u8d25'}: {asset.promotionError}
         </p>
       )}
+      {asset.acquisitionError && (
+        <p className="mt-3 text-xs text-red-200">
+          {'\u4e0b\u8f7d\u6216\u5206\u6790\u5931\u8d25'}: {asset.acquisitionError}
+        </p>
+      )}
+      {acquisitionLocked && (
+        <p className="mt-3 text-xs text-amber-100">
+          {
+            '\u7d20\u6750\u6b63\u5728\u672c\u5730 Worker \u4e2d\u4e0b\u8f7d\u548c\u5206\u6790\uff0c\u5b8c\u6210\u524d\u4e0d\u80fd\u4fee\u6539\u5ba1\u6838\u4fe1\u606f\u3002'
+          }
+        </p>
+      )}
       {asset.promotedMediaId && (
         <p className="mt-3 text-xs text-emerald-200">
           {'\u5df2\u521b\u5efa\u6b63\u5f0f Media'}: {asset.promotedMediaId}
@@ -281,6 +348,21 @@ function AssetCard({
           {message}
         </span>
         <div className="flex gap-2">
+          {asset.status === 'APPROVED' &&
+            asset.authorization === 'ALLOWED' &&
+            asset.type === 'IMAGE' &&
+            !asset.localObjectKey && (
+              <button
+                type="button"
+                disabled={!canAcquire || busy}
+                onClick={acquire}
+                className="rounded-md border border-accent px-3 py-2 text-xs text-accent hover:bg-accent hover:text-bg-darker disabled:opacity-40"
+              >
+                {asset.acquisitionStatus === 'FAILED'
+                  ? '\u91cd\u8bd5\u4e0b\u8f7d\u5e76\u5206\u6790'
+                  : '\u4e0b\u8f7d\u5e76\u5206\u6790'}
+              </button>
+            )}
           {['APPROVED', 'PROMOTION_FAILED'].includes(asset.status) && (
             <button
               type="button"
