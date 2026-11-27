@@ -4,6 +4,8 @@ import { RadarDatabase } from '#src/database';
 import { HealthService, NvidiaSmiGpuMetricsProvider } from '#src/metrics';
 import { OllamaProvider } from '#src/ollama';
 import { JobQueue } from '#src/queue';
+import { RssAtomAdapter } from '#src/rss-atom';
+import { StateStore } from '#src/state';
 import { NewsRadarWorker } from '#src/worker';
 
 const command = process.argv[2] ?? 'start';
@@ -35,7 +37,10 @@ async function main(): Promise<void> {
     throw new Error(`Missing Agent secret environment variable: ${config.agent.secretEnv}`);
   const agent = new AgentClient({ ...config.agent, secret });
   const worker = new NewsRadarWorker(config, database, queue, ollama, agent);
+  const feeds = new RssAtomAdapter(config.feeds, queue, new StateStore(database));
+  worker.registerProcessor('fetch_job', (job) => feeds.process(job));
   await worker.start();
+  await feeds.start();
   console.log(
     JSON.stringify({
       event: 'worker_started',
@@ -45,6 +50,7 @@ async function main(): Promise<void> {
   );
 
   const stop = async () => {
+    feeds.stop();
     await worker.stop();
     database.close();
     process.exit(0);

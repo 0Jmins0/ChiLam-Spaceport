@@ -86,6 +86,48 @@ export class JobQueue {
     return id;
   }
 
+  enqueueIfAbsent<T>(
+    queue: QueueName,
+    input: EnqueueJobInput<T> & { dedupeKey: string },
+    now = new Date(),
+  ): { id: string; inserted: boolean } {
+    assertQueueName(queue);
+    const id = input.id ?? randomUUID();
+    const timestamp = now.toISOString();
+    const result = this.database.connection
+      .prepare(
+        `INSERT OR IGNORE INTO ${queue} (
+          id, kind, source_key, dedupe_key, payload_json, status, priority,
+          attempts, max_attempts, available_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'PENDING', ?, 0, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.kind,
+        input.sourceKey ?? null,
+        input.dedupeKey,
+        JSON.stringify(input.payload),
+        input.priority ?? 0,
+        input.maxAttempts ?? 5,
+        input.availableAt ?? timestamp,
+        timestamp,
+        timestamp,
+      );
+    return { id, inserted: Number(result.changes) === 1 };
+  }
+
+  hasActive(queue: QueueName, kind: string, sourceKey: string): boolean {
+    assertQueueName(queue);
+    const row = this.database.connection
+      .prepare(
+        `SELECT 1 FROM ${queue}
+         WHERE kind = ? AND source_key = ? AND status IN ('PENDING', 'RUNNING', 'RETRY')
+         LIMIT 1`,
+      )
+      .get(kind, sourceKey);
+    return row !== undefined;
+  }
+
   claim<T>(queue: QueueName, workerId: string, now = new Date()): QueueJob<T> | null {
     assertQueueName(queue);
     const timestamp = now.toISOString();

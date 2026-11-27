@@ -52,3 +52,15 @@ export interface GpuMetrics {
   temperatureCelsius?: number;
   error?: string;
 }
+
+export interface NormalizedFeedItem {
+  externalId: string | null;
+  title: string;
+  url: string | null;
+  publishedAt: string | null;
+  updatedAt: string | null;
+  summary: string;
+  sourceName: string;
+  sourceKey: string;
+  feedUrl: string;
+}

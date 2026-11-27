@@ -15,8 +15,10 @@ Windows 本地资讯采编 Worker 骨架。运行时要求 Node.js 24，默认�
 - 新闻摘要/繁简输出、分类、标签、独家识别及图片分类的 Schema 和安全提示模板。
 - HMAC-SHA256 Agent v1 签名提交，包含时间戳、nonce、幂等键和请求体哈希。
 - 仅回环地址可访问的 `/health` 和 `/metrics`，包括队列积压、Ollama 状态和 NVIDIA GPU 指标。
+- 可配置 RSS 2.0 / Atom 采集，支持 ETag、Last-Modified、304、来源断点和规范化 `ai_job`。
+- RSS 请求执行 URL 初筛、A/AAAA 全量检查、重定向逐跳复核、连接地址固定和 `remoteAddress` 校验。
 
-`fetch_job` 和 `asset_job` 已具备持久队列，但本骨架不内置未经验证的站点采集器。后续来源适配器通过 `registerProcessor()` 注册，避免把未核实来源硬编码进程序。
+RSS/Atom 来源只从 `config.json` 或 SQLite `source_state.metadata_json` 读取，代码不包含媒体名称、账号或 Feed 地址。配置示例默认禁用占位来源，管理员验证真实来源后才能启用。
 
 ## 目录
 
@@ -26,9 +28,12 @@ src/
   agent-client.ts   Agent API 签名客户端
   database.ts       SQLite 连接、WAL 和迁移
   dedupe.ts         URL/哈希去重
+  feed-parser.ts     零依赖 RSS 2.0 / Atom 常见字段解析
   metrics.ts        健康、积压和 GPU 指标
   ollama.ts         串行 Ollama Provider
   queue.ts          持久任务队列
+  rss-atom.ts        Feed 来源同步、调度、断点和 AI 入队
+  safe-http.ts       DNS/重定向/连接固定 SSRF 防护
   schema.ts         SQLite schema
   state.ts          来源状态和断点
   worker.ts         AI/outbox 队列运行时
@@ -48,6 +53,18 @@ $env:NEWS_RADAR_CONFIG = 'D:\Workspace\ChiLam-Spaceport\workers\news-radar\confi
 ```
 
 `config.json`、SQLite 数据库、日志和缓存已由本目录 `.gitignore` 排除。即使如此，配置文件仍不应包含机器凭证明文。
+
+`feeds.sources` 是可审查的来源清单，每项支持：
+
+- `key`、`name`、`url`：稳定来源标识、显示名和已验证 Feed 地址；
+- `enabled`：未核实来源保持 `false`；
+- `intervalMs`：检查间隔，不能依赖 Worker 轮询频率代替来源节流；
+- `priority`：生成的 `fetch_job` 和 `ai_job` 优先级；
+- `requestTimeoutMs`、`maxItemsPerPoll`：单次网络与入队边界。
+
+启动时配置会同步到 `source_state`。也可以由受控管理流程直接写入 `source_state`，但 `metadata_json` 必须包含 `adapter: "RSS_ATOM"`、URL、启用状态、间隔、超时和单次条目上限。`nextCheckAt`、最近结果、HTTP 状态、ETag、Last-Modified 和 checkpoint 由 Worker 维护，不应由采集内容覆盖。
+
+采集器只下载 Feed 本身，不自动抓取条目正文，不提交 Cookie、登录凭证，不绕过验证码、付费墙或访问控制。HTTP `401`、`403`、`407`、`451` 以及返回 HTML 的 Feed 入口记录为 `ACCESS_RESTRICTED`；HTTP `204`、空增量和 `304` 记录为无更新，不与访问受限混淆。
 
 本次实现没有安装 Ollama、下载模型、创建 Windows 服务或修改系统环境变量。启动前需由管理员另行确认 Ollama 和模型已就绪。
 
@@ -107,3 +124,6 @@ AI 结果只落在本地任务结果中。业务编排器应在验证、组装 i
 - 图片任务只做内容分类，不输出授权结论。
 - Agent API 使用 HTTPS；仅本机开发地址允许 HTTP。
 - Ollama 和指标接口均限制回环地址，不向局域网或公网暴露。
+- Feed 仅允许标准端口 HTTP/HTTPS，禁止 URL 凭证；DNS 任一 A/AAAA 结果属于本机、内网、链路本地、保留或文档地址时整次请求失败。
+- 每次重定向重新执行 URL 与 DNS 检查；实际连接使用已检查地址，并验证 socket `remoteAddress` 与固定地址一致。
+- Feed XML 禁止 DTD/ENTITY，响应解压后受大小限制；当前零依赖解析器只接受 UTF-8/ASCII RSS 2.0 与 Atom。

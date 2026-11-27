@@ -18,5 +18,23 @@
     "keyId": "replace-with-issued-agent-key-id",
     "secretEnv": "NEWS_RADAR_AGENT_SECRET",
     "timeoutMs": 30000
+  },
+  "feeds": {
+    "schedulerIntervalMs": 30000,
+    "maxRedirects": 5,
+    "maxResponseBytes": 4194304,
+    "userAgent": "ChiLam-News-Radar/0.2 (+admin contact URL)",
+    "sources": [
+      {
+        "key": "replace-with-verified-source-key",
+        "name": "Replace with verified RSS source",
+        "url": "https://example.com/feed.xml",
+        "enabled": false,
+        "intervalMs": 900000,
+        "priority": 0,
+        "requestTimeoutMs": 30000,
+        "maxItemsPerPoll": 50
+      }
+    ]
   }
 }

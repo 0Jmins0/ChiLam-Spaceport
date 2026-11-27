@@ -1,0 +1,448 @@
+import { NEWS_ANALYSIS_SCHEMA, buildNewsAnalysisMessages } from '#src/ai-tasks';
+import type { FeedSourceConfig, RadarConfig } from '#src/config';
+import { sha256 } from '#src/dedupe';
+import { decodeXmlBody, parseFeed } from '#src/feed-parser';
+import { JobQueue } from '#src/queue';
+import { SafeHttpClient, assertSafeHttpUrl } from '#src/safe-http';
+import { StateStore } from '#src/state';
+import type { SourceState } from '#src/state';
+import type { QueueJob } from '#src/types';
+
+export const RSS_FETCH_JOB_KIND = 'rss_atom_fetch';
+export const RSS_AI_JOB_KIND = 'rss_atom_analyze';
+
+export interface FeedSourceMetadata {
+  adapter: 'RSS_ATOM';
+  url: string;
+  enabled: boolean;
+  intervalMs: number;
+  priority: number;
+  requestTimeoutMs: number;
+  maxItemsPerPoll: number;
+  nextCheckAt?: string;
+  lastCheckedAt?: string;
+  lastOutcome?:
+    | 'UPDATED'
+    | 'NO_UPDATE'
+    | 'NOT_MODIFIED'
+    | 'ACCESS_RESTRICTED'
+    | 'DISABLED'
+    | 'FAILED';
+  lastHttpStatus?: number;
+  lastNewItemCount?: number;
+  lastError?: string;
+}
+
+interface FeedCheckpoint {
+  seen: string[];
+  latestPublishedAt: string | null;
+}
+
+interface FeedFetchPayload {
+  sourceKey: string;
+}
+
+export interface FeedFetchResult {
+  outcome: NonNullable<FeedSourceMetadata['lastOutcome']>;
+  sourceKey: string;
+  httpStatus: number;
+  parsedItems: number;
+  newItems: number;
+}
+
+type ClientFactory = (source: FeedSourceMetadata) => SafeHttpClient;
+
+function parseCheckpoint(value: string | null): FeedCheckpoint {
+  if (!value) return { seen: [], latestPublishedAt: null };
+  try {
+    const parsed = JSON.parse(value) as Partial<FeedCheckpoint>;
+    return {
+      seen: Array.isArray(parsed.seen)
+        ? parsed.seen.filter((item): item is string => typeof item === 'string').slice(0, 500)
+        : [],
+      latestPublishedAt:
+        typeof parsed.latestPublishedAt === 'string' ? parsed.latestPublishedAt : null,
+    };
+  } catch {
+    return { seen: [], latestPublishedAt: null };
+  }
+}
+
+function itemFingerprint(item: {
+  sourceKey: string;
+  url: string | null;
+  externalId: string | null;
+  title: string;
+  publishedAt: string | null;
+}): string {
+  return sha256(
+    item.url ??
+      `${item.sourceKey}\n${item.externalId ?? ''}\n${item.title}\n${item.publishedAt ?? ''}`,
+  );
+}
+
+function newestTimestamp(values: Array<string | null>): string | null {
+  const timestamps = values
+    .filter((value): value is string => value !== null)
+    .map((value) => Date.parse(value))
+    .filter(Number.isFinite);
+  return timestamps.length === 0 ? null : new Date(Math.max(...timestamps)).toISOString();
+}
+
+function metadataFromConfig(
+  source: FeedSourceConfig,
+  existing?: FeedSourceMetadata,
+): FeedSourceMetadata {
+  return {
+    ...existing,
+    adapter: 'RSS_ATOM',
+    url: assertSafeHttpUrl(source.url).toString(),
+    enabled: source.enabled,
+    intervalMs: source.intervalMs,
+    priority: source.priority ?? 0,
+    requestTimeoutMs: source.requestTimeoutMs ?? 30_000,
+    maxItemsPerPoll: source.maxItemsPerPoll ?? 50,
+  };
+}
+
+function isFeedMetadata(value: unknown): value is FeedSourceMetadata {
+  if (!value || typeof value !== 'object') return false;
+  const metadata = value as Partial<FeedSourceMetadata>;
+  return (
+    metadata.adapter === 'RSS_ATOM' &&
+    typeof metadata.url === 'string' &&
+    typeof metadata.enabled === 'boolean' &&
+    Number.isInteger(metadata.intervalMs) &&
+    Number(metadata.intervalMs) > 0 &&
+    Number.isInteger(metadata.requestTimeoutMs) &&
+    Number(metadata.requestTimeoutMs) > 0 &&
+    Number.isInteger(metadata.maxItemsPerPoll) &&
+    Number(metadata.maxItemsPerPoll) > 0
+  );
+}
+
+export class RssAtomAdapter {
+  private readonly config: RadarConfig['feeds'];
+  private readonly queue: JobQueue;
+  private readonly state: StateStore;
+  private readonly clientFactory: ClientFactory;
+  private scheduler: NodeJS.Timeout | null = null;
+
+  constructor(
+    config: RadarConfig['feeds'],
+    queue: JobQueue,
+    state: StateStore,
+    clientFactory?: ClientFactory,
+  ) {
+    this.config = config;
+    this.queue = queue;
+    this.state = state;
+    this.clientFactory =
+      clientFactory ??
+      ((source) =>
+        new SafeHttpClient({
+          maxRedirects: config.maxRedirects,
+          maxResponseBytes: config.maxResponseBytes,
+          timeoutMs: source.requestTimeoutMs,
+          userAgent: config.userAgent,
+        }));
+  }
+
+  syncConfiguredSources(): void {
+    for (const source of this.config.sources) {
+      const existing = this.state.getSource<FeedSourceMetadata>(source.key);
+      const existingMetadata =
+        existing && isFeedMetadata(existing.metadata) ? existing.metadata : undefined;
+      const metadata = metadataFromConfig(source, existingMetadata);
+      const sameUrl = existingMetadata?.url === metadata.url;
+      const status = !metadata.enabled
+        ? 'DISABLED'
+        : !sameUrl || existing?.status === 'DISABLED'
+          ? 'ACTIVE'
+          : (existing?.status ?? 'ACTIVE');
+      this.state.upsertSource({
+        sourceKey: source.key,
+        sourceName: source.name,
+        status,
+        checkpoint: existing?.checkpoint ?? undefined,
+        etag: existing?.etag ?? undefined,
+        lastModified: existing?.lastModified ?? undefined,
+        metadata,
+      });
+      if (existing && !sameUrl) {
+        this.state.updateSource({
+          sourceKey: source.key,
+          status,
+          checkpoint: null,
+          etag: null,
+          lastModified: null,
+          metadata,
+        });
+      }
+    }
+  }
+
+  async start(): Promise<void> {
+    this.syncConfiguredSources();
+    this.scheduleDue();
+    this.scheduler = setInterval(() => {
+      try {
+        this.scheduleDue();
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            event: 'feed_scheduler_failed',
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
+    }, this.config.schedulerIntervalMs);
+    this.scheduler.unref();
+  }
+
+  stop(): void {
+    if (this.scheduler) clearInterval(this.scheduler);
+    this.scheduler = null;
+  }
+
+  scheduleDue(now = new Date()): number {
+    let scheduled = 0;
+    for (const source of this.feedSources()) {
+      const metadata = source.metadata;
+      if (!metadata.enabled) continue;
+      if (metadata.nextCheckAt && Date.parse(metadata.nextCheckAt) > now.getTime()) continue;
+      if (this.queue.hasActive('fetch_job', RSS_FETCH_JOB_KIND, source.sourceKey)) continue;
+      const scheduledAt = now.toISOString();
+      const result = this.queue.enqueueIfAbsent<FeedFetchPayload>(
+        'fetch_job',
+        {
+          kind: RSS_FETCH_JOB_KIND,
+          sourceKey: source.sourceKey,
+          dedupeKey: `rss-fetch:${source.sourceKey}:${scheduledAt}`,
+          payload: { sourceKey: source.sourceKey },
+          priority: metadata.priority,
+          maxAttempts: 3,
+        },
+        now,
+      );
+      if (!result.inserted) continue;
+      this.state.updateSource({
+        sourceKey: source.sourceKey,
+        metadata: {
+          ...metadata,
+          nextCheckAt: new Date(now.getTime() + metadata.intervalMs).toISOString(),
+        },
+        now,
+      });
+      scheduled += 1;
+    }
+    return scheduled;
+  }
+
+  async process(job: QueueJob, now = new Date()): Promise<FeedFetchResult> {
+    if (job.kind !== RSS_FETCH_JOB_KIND) throw new Error(`Unsupported fetch job kind: ${job.kind}`);
+    const payload = job.payload as Partial<FeedFetchPayload>;
+    if (!payload.sourceKey || payload.sourceKey !== job.sourceKey) {
+      throw new Error('RSS fetch job source key is invalid');
+    }
+    const source = this.state.getSource<FeedSourceMetadata>(payload.sourceKey);
+    if (!source || !isFeedMetadata(source.metadata)) {
+      throw new Error(`RSS source is missing or invalid: ${payload.sourceKey}`);
+    }
+    if (!source.metadata.enabled) {
+      this.state.updateSource({
+        sourceKey: source.sourceKey,
+        status: 'DISABLED',
+        metadata: {
+          ...source.metadata,
+          lastCheckedAt: now.toISOString(),
+          lastOutcome: 'DISABLED',
+          lastNewItemCount: 0,
+        },
+        now,
+      });
+      return {
+        outcome: 'DISABLED',
+        sourceKey: source.sourceKey,
+        httpStatus: 0,
+        parsedItems: 0,
+        newItems: 0,
+      };
+    }
+
+    try {
+      const response = await this.clientFactory(source.metadata).get(source.metadata.url, {
+        etag: source.etag,
+        lastModified: source.lastModified,
+      });
+      if (response.status === 304) {
+        return this.recordNoUpdate(source, 'NOT_MODIFIED', response.status, now);
+      }
+      if (response.status === 204) {
+        return this.recordNoUpdate(source, 'NO_UPDATE', response.status, now);
+      }
+      if ([401, 403, 407, 451].includes(response.status)) {
+        return this.recordRestricted(source, response.status, 'Feed access is restricted', now);
+      }
+      if (response.status !== 200) throw new Error(`Feed request returned HTTP ${response.status}`);
+
+      const contentType = response.headers['content-type']?.toLowerCase() ?? '';
+      if (contentType.includes('text/html')) {
+        return this.recordRestricted(
+          source,
+          response.status,
+          'Feed endpoint returned HTML instead of RSS/Atom',
+          now,
+        );
+      }
+
+      const parsed = parseFeed(decodeXmlBody(response.body), {
+        sourceKey: source.sourceKey,
+        sourceName: source.sourceName,
+        feedUrl: source.metadata.url,
+      });
+      const checkpoint = parseCheckpoint(source.checkpoint);
+      const seen = new Set(checkpoint.seen);
+      let newItems = 0;
+      const fingerprints: string[] = [];
+      for (const item of parsed.items.slice(0, source.metadata.maxItemsPerPoll)) {
+        const fingerprint = itemFingerprint(item);
+        fingerprints.push(fingerprint);
+        if (seen.has(fingerprint)) continue;
+        const result = this.queue.enqueueIfAbsent(
+          'ai_job',
+          {
+            kind: RSS_AI_JOB_KIND,
+            sourceKey: source.sourceKey,
+            dedupeKey: `rss-ai:${fingerprint}`,
+            priority: source.metadata.priority,
+            payload: {
+              messages: buildNewsAnalysisMessages({
+                sourceName: item.sourceName,
+                sourceUrl: item.url ?? item.feedUrl,
+                originalTitle: item.title,
+                publishedAt: item.publishedAt ?? undefined,
+                rawText: item.summary || item.title,
+              }),
+              schema: NEWS_ANALYSIS_SCHEMA,
+              allowFallback: true,
+              ingestionCandidate: item,
+            },
+          },
+          now,
+        );
+        if (result.inserted) newItems += 1;
+      }
+
+      const nextCheckpoint: FeedCheckpoint = {
+        seen: [...new Set([...fingerprints, ...checkpoint.seen])].slice(0, 500),
+        latestPublishedAt:
+          newestTimestamp(parsed.items.map((item) => item.publishedAt ?? item.updatedAt)) ??
+          checkpoint.latestPublishedAt,
+      };
+      const outcome = newItems > 0 ? 'UPDATED' : 'NO_UPDATE';
+      this.state.updateSource({
+        sourceKey: source.sourceKey,
+        status: 'ACTIVE',
+        checkpoint: JSON.stringify(nextCheckpoint),
+        etag: response.headers.etag ?? null,
+        lastModified: response.headers['last-modified'] ?? null,
+        outcome: 'SUCCESS',
+        metadata: {
+          ...source.metadata,
+          lastCheckedAt: now.toISOString(),
+          lastOutcome: outcome,
+          lastHttpStatus: response.status,
+          lastNewItemCount: newItems,
+          lastError: undefined,
+        },
+        now,
+      });
+      return {
+        outcome,
+        sourceKey: source.sourceKey,
+        httpStatus: response.status,
+        parsedItems: parsed.items.length,
+        newItems,
+      };
+    } catch (error) {
+      this.state.updateSource({
+        sourceKey: source.sourceKey,
+        status: 'FAILED',
+        outcome: 'FAILURE',
+        metadata: {
+          ...source.metadata,
+          lastCheckedAt: now.toISOString(),
+          lastOutcome: 'FAILED',
+          lastError: error instanceof Error ? error.message : String(error),
+        },
+        now,
+      });
+      throw error;
+    }
+  }
+
+  private feedSources(): Array<SourceState<FeedSourceMetadata>> {
+    return this.state
+      .listSources<FeedSourceMetadata>()
+      .filter((source) => isFeedMetadata(source.metadata));
+  }
+
+  private recordNoUpdate(
+    source: SourceState<FeedSourceMetadata>,
+    outcome: 'NO_UPDATE' | 'NOT_MODIFIED',
+    status: number,
+    now: Date,
+  ): FeedFetchResult {
+    this.state.updateSource({
+      sourceKey: source.sourceKey,
+      status: 'ACTIVE',
+      outcome: 'SUCCESS',
+      metadata: {
+        ...source.metadata,
+        lastCheckedAt: now.toISOString(),
+        lastOutcome: outcome,
+        lastHttpStatus: status,
+        lastNewItemCount: 0,
+        lastError: undefined,
+      },
+      now,
+    });
+    return {
+      outcome,
+      sourceKey: source.sourceKey,
+      httpStatus: status,
+      parsedItems: 0,
+      newItems: 0,
+    };
+  }
+
+  private recordRestricted(
+    source: SourceState<FeedSourceMetadata>,
+    status: number,
+    reason: string,
+    now: Date,
+  ): FeedFetchResult {
+    this.state.updateSource({
+      sourceKey: source.sourceKey,
+      status: 'ACCESS_RESTRICTED',
+      outcome: 'FAILURE',
+      metadata: {
+        ...source.metadata,
+        lastCheckedAt: now.toISOString(),
+        lastOutcome: 'ACCESS_RESTRICTED',
+        lastHttpStatus: status,
+        lastNewItemCount: 0,
+        lastError: reason,
+      },
+      now,
+    });
+    return {
+      outcome: 'ACCESS_RESTRICTED',
+      sourceKey: source.sourceKey,
+      httpStatus: status,
+      parsedItems: 0,
+      newItems: 0,
+    };
+  }
+}
