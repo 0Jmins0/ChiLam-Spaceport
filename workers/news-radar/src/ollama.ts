@@ -1,5 +1,6 @@
 import type { JsonSchema } from '#src/json-schema';
 import { validateJsonSchema } from '#src/json-schema';
+import { OllamaReadinessGate, type OllamaReadinessStatus } from '#src/ollama-readiness';
 
 export interface OllamaMessage {
   role: 'system' | 'user' | 'assistant';
@@ -42,6 +43,48 @@ interface OllamaChatResponse {
   eval_count?: number;
 }
 
+interface OllamaTagsResponse {
+  models?: unknown;
+}
+
+const readinessRegistry = new Map<string, OllamaReadinessStatus>();
+
+function readinessKey(
+  config: Pick<OllamaProviderConfig, 'baseUrl' | 'defaultModel' | 'fallbackModel'>,
+) {
+  return `${config.baseUrl}\u0000${config.defaultModel}\u0000${config.fallbackModel}`;
+}
+
+function canonicalModelName(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  return normalized.includes(':') ? normalized : `${normalized}:latest`;
+}
+
+function includesModel(installedModels: string[], configuredModel: string): boolean {
+  if (!configuredModel.trim()) return true;
+  const target = canonicalModelName(configuredModel);
+  return installedModels.some((model) => canonicalModelName(model) === target);
+}
+
+function parseInstalledModels(payload: OllamaTagsResponse): string[] {
+  if (!Array.isArray(payload.models)) throw new Error('Ollama /api/tags returned invalid models');
+  const models = new Set<string>();
+  for (const item of payload.models) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    for (const candidate of [record.name, record.model]) {
+      if (typeof candidate === 'string' && candidate.trim()) models.add(candidate.trim());
+    }
+  }
+  return [...models].sort();
+}
+
+export function getCachedOllamaReadiness(
+  config: Pick<OllamaProviderConfig, 'baseUrl' | 'defaultModel' | 'fallbackModel'>,
+): OllamaReadinessStatus | null {
+  return readinessRegistry.get(readinessKey(config)) ?? null;
+}
+
 function assertLocalOllamaUrl(value: string): URL {
   const url = new URL(value);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.port !== '11434') {
@@ -60,6 +103,7 @@ export class OllamaProvider {
   private readonly config: OllamaProviderConfig;
   private readonly fetchImpl: FetchLike;
   private readonly sleep: Sleep;
+  private readonly readiness: OllamaReadinessGate;
 
   constructor(
     config: OllamaProviderConfig,
@@ -71,6 +115,9 @@ export class OllamaProvider {
     this.sleep = sleep;
     this.baseUrl = assertLocalOllamaUrl(config.baseUrl);
     if (config.contextTokens <= 0) throw new Error('Ollama contextTokens must be positive');
+    this.readiness = new OllamaReadinessGate(() => this.probeReadiness(), {
+      onUpdate: (status) => readinessRegistry.set(readinessKey(this.config), status),
+    });
   }
 
   runStructured<T>(request: StructuredInferenceRequest): Promise<StructuredInferenceResult<T>> {
@@ -86,6 +133,20 @@ export class OllamaProvider {
   }
 
   async isHealthy(): Promise<boolean> {
+    return (await this.checkReadiness()).ready;
+  }
+
+  checkReadiness(options: { force?: boolean } = {}): Promise<OllamaReadinessStatus> {
+    return this.readiness.check(options);
+  }
+
+  getReadinessStatus(): OllamaReadinessStatus | null {
+    return this.readiness.peek();
+  }
+
+  private async probeReadiness(): Promise<
+    Omit<OllamaReadinessStatus, 'ready' | 'checkedAt' | 'nextCheckAt' | 'failureCount'>
+  > {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.min(this.config.timeoutMs, 5000));
     timer.unref();
@@ -93,9 +154,43 @@ export class OllamaProvider {
       const response = await this.fetchImpl(new URL('/api/tags', this.baseUrl), {
         signal: controller.signal,
       });
-      return response.ok;
-    } catch {
-      return false;
+      if (!response.ok) {
+        return {
+          serviceHealthy: false,
+          installedModels: [],
+          defaultModelAvailable: false,
+          fallbackModelAvailable: false,
+          activeModel: null,
+          missingModels: [this.config.defaultModel, this.config.fallbackModel].filter(Boolean),
+          error: `Ollama /api/tags returned HTTP ${response.status}`,
+        };
+      }
+      const installedModels = parseInstalledModels((await response.json()) as OllamaTagsResponse);
+      const defaultModelAvailable = includesModel(installedModels, this.config.defaultModel);
+      const fallbackModelAvailable = includesModel(installedModels, this.config.fallbackModel);
+      const missingModels = [
+        !defaultModelAvailable ? this.config.defaultModel : '',
+        !fallbackModelAvailable ? this.config.fallbackModel : '',
+      ].filter(Boolean);
+      return {
+        serviceHealthy: true,
+        installedModels,
+        defaultModelAvailable,
+        fallbackModelAvailable,
+        activeModel: defaultModelAvailable ? this.config.defaultModel : null,
+        missingModels,
+        error: null,
+      };
+    } catch (error) {
+      return {
+        serviceHealthy: false,
+        installedModels: [],
+        defaultModelAvailable: false,
+        fallbackModelAvailable: false,
+        activeModel: null,
+        missingModels: [this.config.defaultModel, this.config.fallbackModel].filter(Boolean),
+        error: error instanceof Error ? error.message : String(error),
+      };
     } finally {
       clearTimeout(timer);
     }

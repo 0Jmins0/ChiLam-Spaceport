@@ -4,6 +4,8 @@ import { dirname, resolve } from 'node:path';
 import type { AgentClient } from '#src/agent-client';
 import type { RadarConfig } from '#src/config';
 import type { HealthService, HealthSnapshot } from '#src/metrics';
+import { getCachedOllamaReadiness } from '#src/ollama';
+import type { OllamaReadinessStatus } from '#src/ollama-readiness';
 
 export interface HeartbeatPayload {
   schemaVersion: 'heartbeat-v1';
@@ -32,6 +34,9 @@ export interface HeartbeatPayload {
 }
 
 type DiskFreeReader = (databasePath: string) => Promise<number | null>;
+type ReadinessReader = (
+  config: Pick<RadarConfig['ollama'], 'baseUrl' | 'defaultModel' | 'fallbackModel'>,
+) => OllamaReadinessStatus | null;
 
 async function defaultDiskFreeReader(databasePath: string): Promise<number | null> {
   if (databasePath === ':memory:') return null;
@@ -65,6 +70,7 @@ export class HeartbeatRuntime {
   private readonly diskFreeReader: DiskFreeReader;
   private readonly memoryReader: () => number;
   private readonly workerVersion: string | null;
+  private readonly readinessReader: ReadinessReader;
   private timer: NodeJS.Timeout | null = null;
   private lastError: string | null = null;
   private sending: Promise<boolean> | null = null;
@@ -77,6 +83,7 @@ export class HeartbeatRuntime {
       diskFreeReader?: DiskFreeReader;
       memoryReader?: () => number;
       workerVersion?: string | null;
+      readinessReader?: ReadinessReader;
     } = {},
   ) {
     this.config = config;
@@ -85,6 +92,7 @@ export class HeartbeatRuntime {
     this.diskFreeReader = options.diskFreeReader ?? defaultDiskFreeReader;
     this.memoryReader = options.memoryReader ?? (() => process.memoryUsage().rss);
     this.workerVersion = options.workerVersion ?? '0.1.0';
+    this.readinessReader = options.readinessReader ?? getCachedOllamaReadiness;
   }
 
   async start(): Promise<void> {
@@ -105,15 +113,17 @@ export class HeartbeatRuntime {
       this.diskFreeReader(this.config.databasePath),
     ]);
     const processRss = this.memoryReader();
+    const readiness = this.readinessReader(this.config.ollama);
+    const ollamaReady = snapshot.ollama.healthy && readiness?.ready === true;
     return {
       schemaVersion: 'heartbeat-v1',
       workerId: this.config.workerId,
       workerVersion: this.workerVersion,
-      status: snapshot.status === 'ok' ? 'HEALTHY' : 'DEGRADED',
+      status: snapshot.status === 'ok' && ollamaReady ? 'HEALTHY' : 'DEGRADED',
       reportedAt: snapshot.timestamp,
       ollama: {
-        healthy: snapshot.ollama.healthy,
-        model: this.config.ollama.defaultModel || null,
+        healthy: ollamaReady,
+        model: ollamaReady ? readiness.activeModel : null,
         latencyMs: Number.isFinite(snapshot.ollama.latencyMs) ? snapshot.ollama.latencyMs : null,
       },
       gpu: {

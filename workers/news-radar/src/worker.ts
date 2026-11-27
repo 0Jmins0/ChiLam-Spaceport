@@ -15,6 +15,7 @@ import { JobQueue } from '#src/queue';
 import { RSS_AI_JOB_KIND } from '#src/rss-atom';
 import { RssAiOrchestrator } from '#src/rss-ai';
 import type { OllamaMessage } from '#src/ollama';
+import type { OllamaReadinessStatus } from '#src/ollama-readiness';
 import type { QueueJob, QueueName } from '#src/types';
 
 export interface AiJobPayload {
@@ -40,6 +41,7 @@ export class NewsRadarWorker {
   private stopping = false;
   private metricsServer: Server | null = null;
   private loops: Promise<void>[] = [];
+  private lastReadinessReport: string | null = null;
   readonly config: RadarConfig;
   readonly database: RadarDatabase;
   readonly queue: JobQueue;
@@ -110,6 +112,11 @@ export class NewsRadarWorker {
 
   async runOnce(queue: QueueName, processor = this.processors.get(queue)): Promise<boolean> {
     if (!processor) return false;
+    if (queue === 'ai_job') {
+      const readiness = await this.ollama.checkReadiness();
+      this.reportReadiness(readiness);
+      if (!readiness.ready) return false;
+    }
     const job = this.queue.claim(queue, this.config.workerId);
     if (!job) return false;
     const startedAt = performance.now();
@@ -129,6 +136,31 @@ export class NewsRadarWorker {
       });
     }
     return true;
+  }
+
+  private reportReadiness(readiness: OllamaReadinessStatus): void {
+    const signature = JSON.stringify({
+      serviceHealthy: readiness.serviceHealthy,
+      defaultModelAvailable: readiness.defaultModelAvailable,
+      fallbackModelAvailable: readiness.fallbackModelAvailable,
+      missingModels: readiness.missingModels,
+      error: readiness.error,
+    });
+    if (signature === this.lastReadinessReport) return;
+    this.lastReadinessReport = signature;
+    const event = JSON.stringify({
+      event: 'ollama_readiness',
+      ready: readiness.ready,
+      serviceHealthy: readiness.serviceHealthy,
+      defaultModelAvailable: readiness.defaultModelAvailable,
+      fallbackModelAvailable: readiness.fallbackModelAvailable,
+      activeModel: readiness.activeModel,
+      missingModels: readiness.missingModels,
+      nextCheckAt: readiness.nextCheckAt,
+      error: readiness.error,
+    });
+    if (readiness.ready && readiness.fallbackModelAvailable) console.info(event);
+    else console.warn(event);
   }
 
   private async runLoop(queue: QueueName, processor: JobProcessor): Promise<void> {

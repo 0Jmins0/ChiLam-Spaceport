@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { OllamaProvider } from '#src/ollama';
+import { OllamaReadinessGate } from '#src/ollama-readiness';
 
 const schema = {
   type: 'object' as const,
@@ -110,4 +111,96 @@ test('does not use the text-only fallback for image input', async () => {
     }),
   );
   assert.deepEqual(models, ['qwen3.5:4b', 'qwen3.5:4b']);
+});
+
+test('parses installed tags and explicitly reports a missing fallback model', async () => {
+  const fetchMock = (async () =>
+    new Response(
+      JSON.stringify({
+        models: [{ name: 'qwen3.5:4b' }, { model: 'embedding-model:latest' }],
+      }),
+      { status: 200 },
+    )) as typeof fetch;
+  const provider = new OllamaProvider(config(), fetchMock);
+
+  const readiness = await provider.checkReadiness();
+
+  assert.equal(readiness.ready, true);
+  assert.equal(readiness.serviceHealthy, true);
+  assert.equal(readiness.defaultModelAvailable, true);
+  assert.equal(readiness.fallbackModelAvailable, false);
+  assert.equal(readiness.activeModel, 'qwen3.5:4b');
+  assert.deepEqual(readiness.missingModels, ['qwen3:8b']);
+  assert.deepEqual(readiness.installedModels, ['embedding-model:latest', 'qwen3.5:4b']);
+});
+
+test('requires the configured default model even when the fallback is installed', async () => {
+  const fetchMock = (async () =>
+    new Response(JSON.stringify({ models: [{ name: 'qwen3:8b' }] }), {
+      status: 200,
+    })) as typeof fetch;
+  const provider = new OllamaProvider(config(), fetchMock);
+
+  const readiness = await provider.checkReadiness();
+
+  assert.equal(readiness.ready, false);
+  assert.equal(readiness.defaultModelAvailable, false);
+  assert.equal(readiness.fallbackModelAvailable, true);
+  assert.equal(readiness.activeModel, null);
+  assert.deepEqual(readiness.missingModels, ['qwen3.5:4b']);
+  assert.equal(await provider.isHealthy(), false);
+});
+
+test('caches readiness and exponentially backs off failed probes', async () => {
+  let now = Date.parse('2026-11-28T00:00:00.000Z');
+  let probes = 0;
+  let ready = false;
+  const gate = new OllamaReadinessGate(
+    async () => {
+      probes += 1;
+      return {
+        serviceHealthy: ready,
+        installedModels: ready ? ['qwen3.5:4b'] : [],
+        defaultModelAvailable: ready,
+        fallbackModelAvailable: false,
+        activeModel: ready ? 'qwen3.5:4b' : null,
+        missingModels: ready ? ['qwen3:8b'] : ['qwen3.5:4b', 'qwen3:8b'],
+        error: ready ? null : 'not ready',
+      };
+    },
+    {
+      now: () => now,
+      initialBackoffMs: 1_000,
+      maxBackoffMs: 8_000,
+      readyTtlMs: 30_000,
+    },
+  );
+
+  const first = await gate.check();
+  assert.equal(first.failureCount, 1);
+  assert.equal(Date.parse(first.nextCheckAt) - Date.parse(first.checkedAt), 1_000);
+  assert.equal((await gate.check()).failureCount, 1);
+  assert.equal(probes, 1);
+
+  now += 1_000;
+  const second = await gate.check();
+  assert.equal(second.failureCount, 2);
+  assert.equal(Date.parse(second.nextCheckAt) - Date.parse(second.checkedAt), 2_000);
+  assert.equal(probes, 2);
+
+  now += 1_999;
+  await gate.check();
+  assert.equal(probes, 2);
+
+  now += 1;
+  ready = true;
+  const recovered = await gate.check();
+  assert.equal(recovered.ready, true);
+  assert.equal(recovered.failureCount, 0);
+  assert.equal(Date.parse(recovered.nextCheckAt) - Date.parse(recovered.checkedAt), 30_000);
+  assert.equal(probes, 3);
+
+  now += 29_999;
+  await gate.check();
+  assert.equal(probes, 3);
 });

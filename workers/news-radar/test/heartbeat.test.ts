@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { RadarConfig } from '#src/config';
 import { HeartbeatRuntime } from '#src/heartbeat';
 import type { HealthSnapshot } from '#src/metrics';
+import type { OllamaReadinessStatus } from '#src/ollama-readiness';
 
 function config(): Pick<RadarConfig, 'workerId' | 'databasePath' | 'ollama' | 'heartbeat'> {
   return {
@@ -18,6 +19,23 @@ function config(): Pick<RadarConfig, 'workerId' | 'databasePath' | 'ollama' | 'h
       maxAttemptsPerModel: 2,
     },
     heartbeat: { enabled: true, intervalMs: 60_000 },
+  };
+}
+
+function readiness(overrides: Partial<OllamaReadinessStatus> = {}): OllamaReadinessStatus {
+  return {
+    ready: true,
+    serviceHealthy: true,
+    installedModels: ['qwen3.5:4b', 'qwen3:8b'],
+    defaultModelAvailable: true,
+    fallbackModelAvailable: true,
+    activeModel: 'qwen3.5:4b',
+    missingModels: [],
+    error: null,
+    checkedAt: '2026-11-27T08:00:00.000Z',
+    nextCheckAt: '2026-11-27T08:00:30.000Z',
+    failureCount: 0,
+    ...overrides,
   };
 }
 
@@ -62,6 +80,7 @@ test('maps health data to heartbeat-v1 without exposing local paths or credentia
       diskFreeReader: async () => 123_456,
       memoryReader: () => 256 * 1024 * 1024,
       workerVersion: '0.1.0-test',
+      readinessReader: () => readiness({ ready: false, activeModel: null }),
     },
   );
 
@@ -82,6 +101,42 @@ test('maps health data to heartbeat-v1 without exposing local paths or credentia
     processRssMb: 256,
     diskFreeMb: 123_456,
   });
-  assert.match(serialized, /qwen3\.5:4b/);
+  assert.deepEqual(payload.ollama, { healthy: false, model: null, latencyMs: 42 });
+  assert.doesNotMatch(serialized, /qwen3\.5:4b/);
   assert.doesNotMatch(serialized, /news-radar\.sqlite|secret-driver-detail|private/i);
+});
+
+test('reports the active model only after readiness confirms the default model', async () => {
+  const snapshot: HealthSnapshot = {
+    status: 'ok',
+    timestamp: '2026-11-27T08:00:00.000Z',
+    uptimeSeconds: 1,
+    database: { path: ':memory:', writable: true },
+    ollama: { healthy: true, latencyMs: 5 },
+    queues: [],
+    gpu: { available: false },
+  };
+  const runtime = new HeartbeatRuntime(
+    config(),
+    {
+      async sendHeartbeat<T>(): Promise<T> {
+        return { data: { duplicate: false } } as T;
+      },
+    },
+    {
+      async snapshot() {
+        return snapshot;
+      },
+    },
+    { readinessReader: () => readiness() },
+  );
+
+  const payload = await runtime.buildPayload();
+
+  assert.equal(payload.status, 'HEALTHY');
+  assert.deepEqual(payload.ollama, {
+    healthy: true,
+    model: 'qwen3.5:4b',
+    latencyMs: 5,
+  });
 });
