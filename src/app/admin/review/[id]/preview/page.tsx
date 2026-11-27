@@ -9,7 +9,11 @@ import {
 } from '@/components/admin/ingestion/ingestion-display';
 import MarkdownContent from '@/components/ui/MarkdownContent';
 import { prisma } from '@/lib/db';
-import { parseRelationSuggestions, resolveDraftFields } from '@/lib/ingestion/publication/helpers';
+import {
+  parseInterviewMetadata,
+  parseRelationSuggestions,
+  resolveDraftFields,
+} from '@/lib/ingestion/publication/helpers';
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -28,7 +32,8 @@ export default async function AdminDraftPreviewPage({ params }: PageProps) {
 
   const fields = resolveDraftFields(draft);
   const targetType = draft.targetType ?? draft.aiTargetType;
-  const relations = parseRelationSuggestions(draft.editorRelatedContent ?? draft.aiRelatedContent);
+  const relations = parseRelationSuggestions(draft.editorRelatedContent);
+  const interviewMetadata = parseInterviewMetadata(draft.editorMetadata, draft.rawPayload, []);
   const selectedAssets = draft.assets.filter((asset) =>
     ['APPROVED', 'PROMOTING', 'PROMOTED', 'PROMOTION_FAILED'].includes(asset.status),
   );
@@ -58,6 +63,17 @@ export default async function AdminDraftPreviewPage({ params }: PageProps) {
       />
 
       <section className="mb-5 grid gap-3 rounded-md border border-border-gold bg-bg-dark/45 p-4 text-xs text-text-secondary sm:grid-cols-2 xl:grid-cols-4">
+        <PreviewFact
+          label="人工核实"
+          value={
+            {
+              UNVERIFIED: '未核实',
+              PARTIALLY_VERIFIED: '部分核实',
+              VERIFIED: '已核实',
+              CONFLICTING: '信息冲突',
+            }[draft.verificationStatus]
+          }
+        />
         <PreviewFact label="审核状态" value={draftStatusLabel[draft.status]} />
         <PreviewFact
           label="目标栏目"
@@ -79,6 +95,16 @@ export default async function AdminDraftPreviewPage({ params }: PageProps) {
           正式发布前必须人工保存目标模型；已选择素材还必须完成授权确认和 R2
           晋升。无已选择素材时可发布纯文字内容。
         </div>
+      )}
+
+      {targetType === 'INTERVIEW' && (
+        <section className="mb-5 grid gap-3 rounded-md border border-border-gold bg-bg-dark/45 p-4 text-xs text-text-secondary sm:grid-cols-2 xl:grid-cols-4">
+          <PreviewFact label="访谈媒体" value={interviewMetadata.mediaType} />
+          <PreviewFact label="主持 / 采访者" value={interviewMetadata.host || '未填写'} />
+          <PreviewFact label="地点" value={interviewMetadata.location || '未填写'} />
+          <PreviewFact label="时长" value={interviewMetadata.duration || '未填写'} />
+          <PreviewFact label="嵌入链接" value={interviewMetadata.embedUrl || '未填写'} />
+        </section>
       )}
 
       <article className="rounded-md border border-border-gold bg-bg-dark/45 px-4 py-6 sm:px-7">

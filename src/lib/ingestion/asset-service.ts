@@ -18,6 +18,9 @@ export interface AssetReviewInput {
   draftVersion: number;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   authorization: IngestionAssetAuthorization;
+  sourceName?: string | null;
+  author?: string | null;
+  copyrightNotice?: string | null;
   authorizationNote?: string | null;
   caption?: string | null;
   isCover?: boolean;
@@ -49,6 +52,9 @@ export async function reviewIngestionAsset(
   if (!Object.values(IngestionAssetAuthorization).includes(input.authorization)) {
     throw new IngestionValidationError('Invalid authorization status');
   }
+  const sourceName = optionalText(input.sourceName, 200);
+  const author = optionalText(input.author, 200);
+  const copyrightNotice = optionalText(input.copyrightNotice, 2_000);
   const authorizationNote = optionalText(input.authorizationNote, 2_000);
   const caption = optionalText(input.caption, 2_000);
   const rejectionReason = optionalText(input.rejectionReason, 2_000);
@@ -94,6 +100,9 @@ export async function reviewIngestionAsset(
         data: {
           status: input.status as IngestionAssetStatus,
           authorization: input.authorization,
+          sourceName,
+          author,
+          copyrightNotice,
           authorizationNote,
           caption,
           isCover: input.isCover ?? asset.isCover,
@@ -119,6 +128,9 @@ export async function reviewIngestionAsset(
           changes: [
             'status',
             'authorization',
+            'sourceName',
+            'author',
+            'copyrightNotice',
             'authorizationNote',
             'caption',
             'isCover',

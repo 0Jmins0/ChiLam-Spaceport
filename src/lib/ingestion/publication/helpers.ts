@@ -228,14 +228,33 @@ export type InterviewMetadata = {
   embedUrl?: string;
 };
 
+function jsonRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function validHttpsUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && parsed.hostname && !parsed.username && !parsed.password
+      ? value
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseInterviewMetadata(
+  editorMetadata: unknown,
   rawPayload: unknown,
   assets: readonly PublishableAsset[],
 ): InterviewMetadata {
-  const record =
-    rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)
-      ? (rawPayload as Record<string, unknown>)
-      : {};
+  const manualRecord = jsonRecord(editorMetadata);
+  const rawRecord = jsonRecord(rawPayload) ?? {};
+  const nestedRawRecord = jsonRecord(rawRecord.interviewMetadata);
+  const record = manualRecord ?? nestedRawRecord ?? rawRecord;
   const requestedType = readNonEmptyString(
     record.interviewMediaType ?? record.mediaType,
     20,
@@ -248,13 +267,14 @@ export function parseInterviewMetadata(
   const mediaType = ['VIDEO', 'AUDIO', 'TEXT'].includes(requestedType ?? '')
     ? (requestedType as InterviewMetadata['mediaType'])
     : inferredType;
-  const embedUrl = readNonEmptyString(record.embedUrl, 2_048);
 
   return {
     mediaType,
     host: readNonEmptyString(record.host, 200),
     location: readNonEmptyString(record.location, 200),
     duration: readNonEmptyString(record.duration, 100),
-    embedUrl: embedUrl && /^https:\/\//i.test(embedUrl) ? embedUrl : undefined,
+    embedUrl: manualRecord
+      ? validHttpsUrl(readNonEmptyString(manualRecord.embedUrl, 2_048))
+      : undefined,
   };
 }

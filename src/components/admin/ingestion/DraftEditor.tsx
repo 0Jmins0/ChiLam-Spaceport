@@ -7,6 +7,7 @@ import type {
   IngestionDraftStatus,
   IngestionPriority,
   IngestionTargetType,
+  IngestionVerificationStatus,
 } from '@/generated/prisma/client';
 import {
   draftStatusLabel,
@@ -16,6 +17,16 @@ import {
   targetTypeLabel,
 } from './ingestion-display';
 import { AssetReviewList } from './AssetReviewList';
+import {
+  DraftRelationSelector,
+  normalizeDraftRelations,
+  type DraftRelationValue,
+} from './DraftRelationSelector';
+import {
+  InterviewMetadataEditor,
+  normalizeInterviewMetadata,
+  type DraftInterviewMetadata,
+} from './InterviewMetadataEditor';
 import { formatHongKongDateTimeLocal } from '@/lib/ingestion/hong-kong-time';
 
 export interface DraftEditorAsset {
@@ -69,6 +80,7 @@ export interface DraftEditorData {
   originalLanguage: string | null;
   originalPublishedAt: string | null;
   collectedAt: string;
+  rawPayload: unknown;
   aiTitle: string | null;
   aiSummary: string | null;
   aiContent: string | null;
@@ -89,7 +101,9 @@ export interface DraftEditorData {
   editorCategory: string | null;
   editorTags: string[];
   editorRelatedContent: unknown;
+  editorMetadata: unknown;
   manualOverrides: string[];
+  verificationStatus: IngestionVerificationStatus;
   duplicateOf: { id: string; originalTitle: string; status: string } | null;
   duplicateScore: number | null;
   duplicateReason: string | null;
@@ -124,9 +138,9 @@ function initialFormValues(draft: DraftEditorData) {
     ),
     editorCategory: draft.editorCategory ?? draft.aiCategory ?? '',
     editorTags: (draft.editorTags.length ? draft.editorTags : draft.aiTags).join(', '),
-    editorRelatedContent: jsonText(draft.editorRelatedContent ?? draft.aiRelatedContent),
     targetType: draft.targetType ?? draft.aiTargetType ?? '',
     priority: draft.priority,
+    verificationStatus: draft.verificationStatus,
     includeInTimeline: draft.includeInTimeline,
   };
 }
@@ -141,6 +155,15 @@ export function DraftEditor({ draft }: { draft: DraftEditorData }) {
   const [version, setVersion] = useState(draft.version);
   const [status, setStatus] = useState(draft.status);
   const [assets, setAssets] = useState(draft.assets);
+  const [targetType, setTargetType] = useState<IngestionTargetType | ''>(
+    draft.targetType ?? draft.aiTargetType ?? '',
+  );
+  const [relatedContent, setRelatedContent] = useState<DraftRelationValue[]>(() =>
+    normalizeDraftRelations(draft.editorRelatedContent),
+  );
+  const [editorMetadata, setEditorMetadata] = useState<DraftInterviewMetadata>(() =>
+    normalizeInterviewMetadata(draft.editorMetadata ?? draft.rawPayload),
+  );
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -169,19 +192,26 @@ export function DraftEditor({ draft }: { draft: DraftEditorData }) {
         .map((item) => item.trim())
         .filter(Boolean);
     }
-    const rawRelated = String(form.get('editorRelatedContent') ?? '').trim();
-    if (rawRelated !== initial.editorRelatedContent) {
-      try {
-        payload.editorRelatedContent = rawRelated ? JSON.parse(rawRelated) : null;
-      } catch {
-        setMessage('\u5173\u8054\u5185\u5bb9\u5fc5\u987b\u662f\u6709\u6548 JSON');
-        return;
-      }
+    if (
+      JSON.stringify(relatedContent) !==
+      JSON.stringify(normalizeDraftRelations(draft.editorRelatedContent))
+    ) {
+      payload.editorRelatedContent = relatedContent;
     }
-    const targetType = String(form.get('targetType') ?? '');
     if (targetType !== initial.targetType) payload.targetType = targetType || null;
     const priority = String(form.get('priority') ?? '');
     if (priority !== initial.priority) payload.priority = priority;
+    const verificationStatus = String(form.get('verificationStatus') ?? '');
+    if (verificationStatus !== initial.verificationStatus) {
+      payload.verificationStatus = verificationStatus;
+    }
+    if (
+      targetType === 'INTERVIEW' &&
+      JSON.stringify(editorMetadata) !==
+        JSON.stringify(normalizeInterviewMetadata(draft.editorMetadata ?? draft.rawPayload))
+    ) {
+      payload.editorMetadata = editorMetadata;
+    }
     const includeInTimeline = form.get('includeInTimeline') === 'on';
     if (includeInTimeline !== initial.includeInTimeline) {
       payload.includeInTimeline = includeInTimeline;
@@ -293,6 +323,12 @@ export function DraftEditor({ draft }: { draft: DraftEditorData }) {
           <DraftForm
             draft={draft}
             disabled={busy || ['PUBLISHING', 'PUBLISHED', 'APPROVED'].includes(status)}
+            targetType={targetType}
+            relatedContent={relatedContent}
+            editorMetadata={editorMetadata}
+            onTargetTypeChange={setTargetType}
+            onRelatedContentChange={setRelatedContent}
+            onEditorMetadataChange={setEditorMetadata}
           />
           <div className="flex justify-end">
             <button
@@ -457,7 +493,32 @@ function ActionButton({
 const inputClass =
   'mt-1 w-full rounded-md border border-border-gold bg-bg-darker px-3 py-2 text-sm text-text-primary outline-none focus:border-accent disabled:opacity-60';
 
-function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: boolean }) {
+const verificationStatusLabel: Record<IngestionVerificationStatus, string> = {
+  UNVERIFIED: '未核实',
+  PARTIALLY_VERIFIED: '部分核实',
+  VERIFIED: '已核实',
+  CONFLICTING: '信息冲突',
+};
+
+function DraftForm({
+  draft,
+  disabled,
+  targetType,
+  relatedContent,
+  editorMetadata,
+  onTargetTypeChange,
+  onRelatedContentChange,
+  onEditorMetadataChange,
+}: {
+  draft: DraftEditorData;
+  disabled: boolean;
+  targetType: IngestionTargetType | '';
+  relatedContent: DraftRelationValue[];
+  editorMetadata: DraftInterviewMetadata;
+  onTargetTypeChange: (value: IngestionTargetType | '') => void;
+  onRelatedContentChange: (value: DraftRelationValue[]) => void;
+  onEditorMetadataChange: (value: DraftInterviewMetadata) => void;
+}) {
   const initial = initialFormValues(draft);
   return (
     <section className="rounded-md border border-border-gold bg-bg-dark/45 p-4">
@@ -533,7 +594,10 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
             <select
               name="targetType"
               disabled={disabled}
-              defaultValue={initial.targetType}
+              value={targetType}
+              onChange={(event) =>
+                onTargetTypeChange(event.target.value as IngestionTargetType | '')
+              }
               className={inputClass}
             >
               <option value="">{'\u8bf7\u9009\u62e9'}</option>
@@ -558,6 +622,20 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
             </select>
           </label>
           <label className="block text-xs text-text-muted">
+            {'\u4eba\u5de5\u6838\u5b9e\u72b6\u6001'}
+            <select
+              name="verificationStatus"
+              disabled={disabled}
+              defaultValue={initial.verificationStatus}
+              className={inputClass}
+            >
+              <option value="UNVERIFIED">未核实</option>
+              <option value="PARTIALLY_VERIFIED">部分核实</option>
+              <option value="VERIFIED">已核实</option>
+              <option value="CONFLICTING">信息冲突</option>
+            </select>
+          </label>
+          <label className="block text-xs text-text-muted">
             {'\u680f\u76ee'}
             <input
               name="editorCategory"
@@ -578,16 +656,20 @@ function DraftForm({ draft, disabled }: { draft: DraftEditorData; disabled: bool
             className={inputClass}
           />
         </label>
-        <label className="block text-xs text-text-muted">
-          {'\u5173\u8054\u5185\u5bb9 JSON'}
-          <textarea
-            name="editorRelatedContent"
+        {targetType === 'INTERVIEW' && (
+          <InterviewMetadataEditor
+            value={editorMetadata}
             disabled={disabled}
-            defaultValue={initial.editorRelatedContent}
-            rows={6}
-            className={`${inputClass} font-mono text-xs`}
+            source={draft.editorMetadata == null ? 'suggested' : 'manual'}
+            onChange={onEditorMetadataChange}
           />
-        </label>
+        )}
+        <DraftRelationSelector
+          aiSuggestions={draft.aiRelatedContent}
+          value={relatedContent}
+          disabled={disabled}
+          onChange={onRelatedContentChange}
+        />
         <label className="flex items-center gap-2 text-sm text-text-secondary">
           <input
             type="checkbox"
@@ -620,6 +702,7 @@ function DraftSourcePanel({ draft }: { draft: DraftEditorData }) {
           />
           <Info label="\u91c7\u96c6\u65f6\u95f4" value={formatHongKongDate(draft.collectedAt)} />
           <Info label="\u8bed\u8a00" value={draft.originalLanguage || '\u672a\u8bc6\u522b'} />
+          <Info label="人工核实" value={verificationStatusLabel[draft.verificationStatus]} />
         </dl>
         {draft.originalUrl && (
           <a

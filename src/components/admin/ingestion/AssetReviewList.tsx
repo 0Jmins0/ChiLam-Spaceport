@@ -91,6 +91,9 @@ function AssetCard({
           draftVersion,
           status: form.get('status'),
           authorization: form.get('authorization'),
+          sourceName: form.get('sourceName'),
+          author: form.get('author'),
+          copyrightNotice: form.get('copyrightNotice'),
           authorizationNote: form.get('authorizationNote'),
           caption: form.get('caption'),
           isCover: form.get('isCover') === 'on',
@@ -297,11 +300,42 @@ function AssetCard({
         />
       </label>
       <label className="mt-3 block text-xs text-text-muted">
+        {'\u6765\u6e90\u540d\u79f0'}
+        <input
+          name="sourceName"
+          disabled={locked || busy}
+          maxLength={200}
+          defaultValue={asset.sourceName || ''}
+          className={inputClass}
+        />
+      </label>
+      <label className="mt-3 block text-xs text-text-muted">
+        {'\u4f5c\u8005 / \u6444\u5f71\u5e08'}
+        <input
+          name="author"
+          disabled={locked || busy}
+          maxLength={200}
+          defaultValue={asset.author || ''}
+          className={inputClass}
+        />
+      </label>
+      <label className="mt-3 block text-xs text-text-muted">
+        {'\u7248\u6743\u8bf4\u660e'}
+        <input
+          name="copyrightNotice"
+          disabled={locked || busy}
+          maxLength={2000}
+          defaultValue={asset.copyrightNotice || ''}
+          className={inputClass}
+        />
+      </label>
+      <label className="mt-3 block text-xs text-text-muted">
         {'\u6388\u6743\u8bf4\u660e'}
         <input
           name="authorizationNote"
           disabled={locked || busy}
-          defaultValue={asset.authorizationNote || asset.copyrightNotice || ''}
+          maxLength={2000}
+          defaultValue={asset.authorizationNote || ''}
           className={inputClass}
         />
       </label>

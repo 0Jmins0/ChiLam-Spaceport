@@ -424,7 +424,7 @@ async function createFormalContent(
       targetType,
       publishedAt: fields.publishedAt,
     });
-    const metadata = parseInterviewMetadata(draft.rawPayload, assets);
+    const metadata = parseInterviewMetadata(draft.editorMetadata, draft.rawPayload, assets);
     const originalAsset = assets.find((asset) => ['VIDEO', 'AUDIO'].includes(asset.type));
     const interview = await tx.interview.create({
       data: {
@@ -475,9 +475,7 @@ async function completePublication(
 
     const formal = await createFormalContent(tx, draft);
     const sourceType = contentSourceType(formal.targetType);
-    const suggestions = parseRelationSuggestions(
-      draft.editorRelatedContent ?? draft.aiRelatedContent,
-    );
+    const suggestions = parseRelationSuggestions(draft.editorRelatedContent);
     await createValidatedRelations(tx, sourceType, formal.targetId, suggestions);
 
     if (draft.includeInTimeline) {

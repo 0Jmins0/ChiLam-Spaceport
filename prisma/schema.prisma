@@ -156,6 +156,13 @@ enum IngestionPriority {
   C
 }
 
+enum IngestionVerificationStatus {
+  UNVERIFIED
+  PARTIALLY_VERIFIED
+  VERIFIED
+  CONFLICTING
+}
+
 enum IngestionAssetType {
   IMAGE
   VIDEO
@@ -1128,21 +1135,23 @@ model IngestionDraft {
   editorCategory       String?   @map("editor_category")
   editorTags           String[]  @default([]) @map("editor_tags")
   editorRelatedContent Json?     @map("editor_related_content")
+  editorMetadata       Json?     @map("editor_metadata")
   includeInTimeline    Boolean   @default(false) @map("include_in_timeline")
   manualOverrides      String[]  @default([]) @map("manual_overrides")
   editorVersion        Int       @default(0) @map("editor_version")
 
-  targetType      IngestionTargetType? @map("target_type")
-  priority        IngestionPriority    @default(B)
-  status          IngestionDraftStatus @default(PENDING)
-  version         Int                  @default(1)
-  reviewerId      String?              @map("reviewer_id")
-  reviewStartedAt DateTime?            @map("review_started_at") @db.Timestamptz(3)
-  reviewedAt      DateTime?            @map("reviewed_at") @db.Timestamptz(3)
-  approvedAt      DateTime?            @map("approved_at") @db.Timestamptz(3)
-  rejectedAt      DateTime?            @map("rejected_at") @db.Timestamptz(3)
-  rejectionReason String?              @map("rejection_reason")
-  revisionReason  String?              @map("revision_reason")
+  targetType         IngestionTargetType?        @map("target_type")
+  priority           IngestionPriority           @default(B)
+  verificationStatus IngestionVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  status             IngestionDraftStatus        @default(PENDING)
+  version            Int                         @default(1)
+  reviewerId         String?                     @map("reviewer_id")
+  reviewStartedAt    DateTime?                   @map("review_started_at") @db.Timestamptz(3)
+  reviewedAt         DateTime?                   @map("reviewed_at") @db.Timestamptz(3)
+  approvedAt         DateTime?                   @map("approved_at") @db.Timestamptz(3)
+  rejectedAt         DateTime?                   @map("rejected_at") @db.Timestamptz(3)
+  rejectionReason    String?                     @map("rejection_reason")
+  revisionReason     String?                     @map("revision_reason")
 
   publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)

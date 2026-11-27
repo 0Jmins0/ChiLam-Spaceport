@@ -4,6 +4,7 @@ import {
   IngestionDraftStatus,
   IngestionPriority,
   IngestionTargetType,
+  IngestionVerificationStatus,
   Prisma,
 } from '@/generated/prisma/client';
 import { prisma } from '@/lib/db';
@@ -38,8 +39,10 @@ export interface DraftEditorInput {
   editorCategory?: string | null;
   editorTags?: string[];
   editorRelatedContent?: unknown;
+  editorMetadata?: unknown;
   targetType?: IngestionTargetType | null;
   priority?: IngestionPriority;
+  verificationStatus?: IngestionVerificationStatus;
   includeInTimeline?: boolean;
 }
 
@@ -108,8 +111,129 @@ function validateJson(value: unknown): Prisma.InputJsonValue | typeof Prisma.Jso
   }
 }
 
+const ALLOWED_RELATION_TARGETS = new Set([
+  'social_post',
+  'news_article',
+  'sighting',
+  'production',
+  'performance',
+  'endorsement',
+  'interview',
+  'livestream',
+  'album',
+  'magazine',
+]);
+
+const ALLOWED_RELATION_TYPES = new Set([
+  'about',
+  'sighting_of',
+  'promotion_of',
+  'stage_of',
+  'related',
+]);
+
+function requiredText(value: unknown, name: string, maxLength: number): string {
+  const parsed = optionalText(value, name, maxLength);
+  if (!parsed) throw new IngestionValidationError(`${name} is required`);
+  return parsed;
+}
+
+export function validateEditorRelatedContent(
+  value: unknown,
+): Prisma.InputJsonValue | typeof Prisma.JsonNull | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return Prisma.JsonNull;
+  if (!Array.isArray(value) || value.length > 50) {
+    throw new IngestionValidationError('editorRelatedContent must contain at most 50 relations');
+  }
+
+  const seen = new Set<string>();
+  const relations: Prisma.InputJsonObject[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new IngestionValidationError('Each relation must be an object');
+    }
+    const record = item as Record<string, unknown>;
+    const targetType = requiredText(record.targetType, 'targetType', 50);
+    const targetId = requiredText(record.targetId, 'targetId', 200);
+    const relationType = requiredText(record.relationType, 'relationType', 50);
+    if (!ALLOWED_RELATION_TARGETS.has(targetType)) {
+      throw new IngestionValidationError('Unsupported relation targetType');
+    }
+    if (!ALLOWED_RELATION_TYPES.has(relationType)) {
+      throw new IngestionValidationError('Unsupported relationType');
+    }
+    const note = optionalText(record.note, 'note', 1_000);
+    const targetTitle = optionalText(record.targetTitle, 'targetTitle', 500);
+    const targetSubtitle = optionalText(record.targetSubtitle, 'targetSubtitle', 500);
+    const sortOrder = record.sortOrder;
+    if (!Number.isInteger(sortOrder) || Number(sortOrder) < 0 || Number(sortOrder) > 10_000) {
+      throw new IngestionValidationError('sortOrder must be an integer between 0 and 10000');
+    }
+
+    const key = `${targetType}:${targetId}:${relationType}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    relations.push({
+      targetType,
+      targetId,
+      relationType,
+      note: note ?? null,
+      sortOrder: Number(sortOrder),
+      targetTitle: targetTitle ?? null,
+      targetSubtitle: targetSubtitle ?? null,
+    });
+  }
+  return relations;
+}
+
+export function validateEditorMetadata(value: unknown): Prisma.InputJsonValue | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new IngestionValidationError('editorMetadata must be an object');
+  }
+
+  const record = value as Record<string, unknown>;
+  const mediaType = requiredText(record.mediaType, 'mediaType', 20).toUpperCase();
+  if (!['VIDEO', 'AUDIO', 'TEXT'].includes(mediaType)) {
+    throw new IngestionValidationError('mediaType must be VIDEO, AUDIO, or TEXT');
+  }
+  const host = optionalText(record.host, 'host', 200);
+  const location = optionalText(record.location, 'location', 200);
+  const duration = optionalText(record.duration, 'duration', 100);
+  const embedUrl = optionalText(record.embedUrl, 'embedUrl', MAX.url);
+  if (embedUrl) {
+    try {
+      const parsed = new URL(embedUrl);
+      if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
+        throw new Error('invalid');
+      }
+    } catch {
+      throw new IngestionValidationError('embedUrl must be a valid HTTPS URL without credentials');
+    }
+  }
+
+  return {
+    mediaType,
+    host: host ?? null,
+    location: location ?? null,
+    duration: duration ?? null,
+    embedUrl: embedUrl ?? null,
+  };
+}
+
+export function validateVerificationStatus(value: unknown): IngestionVerificationStatus {
+  if (
+    typeof value !== 'string' ||
+    !Object.values(IngestionVerificationStatus).includes(value as IngestionVerificationStatus)
+  ) {
+    throw new IngestionValidationError('verificationStatus is invalid');
+  }
+  return value as IngestionVerificationStatus;
+}
+
 function buildSnapshot(draft: Record<string, unknown>): Prisma.InputJsonObject {
-  return JSON.parse(JSON.stringify(draft)) as Prisma.InputJsonObject;
+  return validateJson(draft) as Prisma.InputJsonObject;
 }
 
 export async function updateIngestionDraft(
@@ -151,10 +275,17 @@ export async function updateIngestionDraft(
     overridePatch.tags = tags;
   }
 
-  const relatedContent = validateJson(input.editorRelatedContent);
+  const relatedContent = validateEditorRelatedContent(input.editorRelatedContent);
   if (relatedContent !== undefined) {
     data.editorRelatedContent = relatedContent;
     overridePatch.relatedContent = input.editorRelatedContent;
+  }
+
+  const customOverrides: string[] = [];
+  const editorMetadata = validateEditorMetadata(input.editorMetadata);
+  if (editorMetadata !== undefined) {
+    data.editorMetadata = editorMetadata;
+    customOverrides.push('metadata');
   }
 
   if (input.targetType !== undefined) {
@@ -173,6 +304,10 @@ export async function updateIngestionDraft(
     }
     data.priority = input.priority;
     overridePatch.priority = input.priority;
+  }
+  if (input.verificationStatus !== undefined) {
+    data.verificationStatus = validateVerificationStatus(input.verificationStatus);
+    customOverrides.push('verificationStatus');
   }
   if (input.includeInTimeline !== undefined) {
     if (typeof input.includeInTimeline !== 'boolean') {
@@ -194,7 +329,13 @@ export async function updateIngestionDraft(
         throw new IngestionConflictError('当前状态不允许编辑');
       }
 
-      data.manualOverrides = addManualOverrides(current.manualOverrides, overridePatch);
+      const retainedCustomOverrides = current.manualOverrides.filter((field) =>
+        ['metadata', 'verificationStatus'].includes(field),
+      );
+      data.manualOverrides = [
+        ...addManualOverrides(current.manualOverrides, overridePatch),
+        ...new Set([...retainedCustomOverrides, ...customOverrides]),
+      ];
       data.editorVersion = { increment: 1 };
       data.version = { increment: 1 };
 

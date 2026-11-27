@@ -14,6 +14,73 @@ type SearchResult = {
 };
 
 async function searchType(type: string, q: string): Promise<SearchResult[]> {
+  if (type === 'news_article') {
+    const items = await prisma.newsArticle.findMany({
+      where: {
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { source: { contains: q, mode: 'insensitive' } },
+          { summary: { contains: q, mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true, slug: true, title: true, source: true },
+      orderBy: { publishedAt: { sort: 'desc', nulls: 'last' } },
+      take: 8,
+    });
+    return items.map((item) => ({
+      type,
+      id: item.id,
+      title: item.title,
+      subtitle: item.source,
+      url: getContentUrl(type, item),
+    }));
+  }
+
+  if (type === 'social_post') {
+    const items = await prisma.socialPost.findMany({
+      where: {
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { summary: { contains: q, mode: 'insensitive' } },
+          { contentText: { contains: q, mode: 'insensitive' } },
+          { platform: { contains: q, mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true, title: true, summary: true, contentText: true, platform: true },
+      orderBy: { publishedAt: { sort: 'desc', nulls: 'last' } },
+      take: 8,
+    });
+    return items.map((item) => ({
+      type,
+      id: item.id,
+      title: item.title || item.summary || item.contentText?.slice(0, 80) || '无标题社交动态',
+      subtitle: item.platform,
+      url: getContentUrl(type, item),
+    }));
+  }
+
+  if (type === 'sighting') {
+    const items = await prisma.sighting.findMany({
+      where: {
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { summary: { contains: q, mode: 'insensitive' } },
+          { authorName: { contains: q, mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true, slug: true, title: true, authorName: true },
+      orderBy: { sightedAt: { sort: 'desc', nulls: 'last' } },
+      take: 8,
+    });
+    return items.map((item) => ({
+      type,
+      id: item.id,
+      title: item.title,
+      subtitle: item.authorName,
+      url: getContentUrl(type, item),
+    }));
+  }
+
   if (type === 'production') {
     const items = await prisma.production.findMany({
       where: {
@@ -166,14 +233,20 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const q = searchParams.get('q')?.trim() ?? '';
-  const requestedTypes = (searchParams.get('types') ?? 'production,performance,endorsement,livestream,interview,album,magazine')
+  const requestedTypes = (
+    searchParams.get('types') ??
+    'production,performance,endorsement,livestream,interview,album,magazine,news_article,social_post,sighting'
+  )
     .split(',')
     .map((type) => type.trim())
     .filter(Boolean);
 
   if (q.length < 1) return NextResponse.json({ data: [] });
+  if (q.length > 200) {
+    return NextResponse.json({ error: '搜索关键词超出长度限制' }, { status: 400 });
+  }
 
-  const types = requestedTypes.filter(isAllowedContentType);
+  const types = [...new Set(requestedTypes.filter(isAllowedContentType))].slice(0, 10);
   const groups = await Promise.all(types.map((type) => searchType(type, q)));
   const data = groups.flat().map((item) => ({
     ...item,
