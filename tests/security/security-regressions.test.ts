@@ -261,6 +261,26 @@ test('管理员原位编辑临时文件使用私有 R2 bucket 并只在保存时
   assert.doesNotMatch(cleanup, /deleteFiles\(keys\)/);
 });
 
+test('私有 Edit Mode 孤立对象只允许管理员预览后显式清理', () => {
+  const route = readProjectFile('src/app/api/admin/edit/uploads/cleanup-stale/route.ts');
+  const r2 = readProjectFile('src/lib/r2.ts');
+  const panel = readProjectFile('src/components/admin/PrivateUploadCleanupPanel.tsx');
+
+  assert.ok(route.indexOf('verifyAdmin(request)') < route.indexOf('request.json()'));
+  assert.match(route, /olderThanHours < 24/);
+  assert.match(route, /apply === true/);
+  assert.match(route, /listStaleAdminEditTempObjects/);
+  assert.match(route, /requestedKeys/);
+  assert.match(route, /deletePrivateFiles\(requestedKeys\)/);
+  assert.match(route, /预览对象已变化/);
+  assert.match(r2, /Prefix: 'temp\/admin-edits\/'/);
+  assert.match(r2, /maxScanned/);
+  assert.doesNotMatch(r2, /Prefix: ['"]images\//);
+  assert.match(panel, /先预览/);
+  assert.match(panel, /result\?\.objects\.map/);
+  assert.match(panel, /window\.confirm/);
+});
+
 test('浏览器会话只使用 HttpOnly Cookie，不再读取或发送 user JWT', () => {
   const clientSources = listSourceFiles(path.join(projectRoot, 'src'))
     .filter((file) => /\.(?:ts|tsx)$/.test(file))

@@ -5,6 +5,7 @@ import {
   CopyObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -222,6 +223,68 @@ export async function deletePrivateFiles(keys: Array<string | null | undefined>)
   await Promise.all(
     keys.filter((key): key is string => Boolean(key)).map((key) => deletePrivateFile(key)),
   );
+}
+
+export interface StaleAdminEditTempObject {
+  key: string;
+  lastModified: string;
+  size: number;
+}
+
+export async function listStaleAdminEditTempObjects(input: {
+  before: Date;
+  limit?: number;
+  maxScanned?: number;
+}): Promise<{
+  objects: StaleAdminEditTempObject[];
+  scanned: number;
+  scanLimitReached: boolean;
+}> {
+  if (!Number.isFinite(input.before.getTime())) throw new Error('Invalid stale-object cutoff');
+  const limit = Math.min(500, Math.max(1, Math.trunc(input.limit ?? 100)));
+  const maxScanned = Math.min(10_000, Math.max(limit, Math.trunc(input.maxScanned ?? 5_000)));
+  const objects: StaleAdminEditTempObject[] = [];
+  let scanned = 0;
+  let continuationToken: string | undefined;
+  let scanLimitReached = false;
+
+  do {
+    const remaining = maxScanned - scanned;
+    if (remaining <= 0) {
+      scanLimitReached = true;
+      break;
+    }
+    const result = await getR2Client().send(
+      new ListObjectsV2Command({
+        Bucket: getPrivateBucketName(),
+        Prefix: 'temp/admin-edits/',
+        MaxKeys: Math.min(1_000, remaining),
+        ContinuationToken: continuationToken,
+      }),
+    );
+    const page = result.Contents ?? [];
+    scanned += page.length;
+    for (const object of page) {
+      if (
+        typeof object.Key !== 'string' ||
+        !object.Key.startsWith('temp/admin-edits/') ||
+        !object.LastModified ||
+        object.LastModified >= input.before
+      ) {
+        continue;
+      }
+      objects.push({
+        key: object.Key,
+        lastModified: object.LastModified.toISOString(),
+        size: typeof object.Size === 'number' ? object.Size : 0,
+      });
+      if (objects.length === limit) break;
+    }
+    if (objects.length === limit || !result.IsTruncated || !result.NextContinuationToken) break;
+    continuationToken = result.NextContinuationToken;
+  } while (true);
+
+  return { objects, scanned, scanLimitReached };
 }
 
 export async function copyFile(

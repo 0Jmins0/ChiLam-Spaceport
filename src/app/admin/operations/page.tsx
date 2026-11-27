@@ -1,6 +1,7 @@
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { SourceOperations } from '@/components/admin/ingestion/SourceOperations';
 import { CredentialManager } from '@/components/admin/ingestion/CredentialManager';
+import { PrivateUploadCleanupPanel } from '@/components/admin/PrivateUploadCleanupPanel';
 import { prisma } from '@/lib/db';
 
 export default async function AdminOperationsPage() {
@@ -62,6 +63,7 @@ export default async function AdminOperationsPage() {
       <div className="mt-5">
         <CredentialManager credentials={JSON.parse(JSON.stringify(credentials))} />
       </div>
+      <PrivateUploadCleanupPanel />
     </>
   );
 }
