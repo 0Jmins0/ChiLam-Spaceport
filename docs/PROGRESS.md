@@ -1332,3 +1332,46 @@
 - [x] 是否需要用户登录系统 → 已实现（阶段三）
 - [x] 留言板是否需要登录才能留言 → 是，浏览无需登录，发布/点赞/评论需登录
 - [ ] 域名选择
+
+---
+
+## P7 管理员工作台与 AI 自动资讯采编（2026-11-27）
+
+### P7.0 规划与环境
+
+- [x] 完成现有架构、权限、上传、公开可见性和部署边界审查
+- [x] 建立 `docs/P7_AI_INGESTION_PLAN.md`
+- [x] 只读检测 Windows 工作站：RTX 4060 Ti 16GB、i7-14700KF、64GB RAM
+- [x] 确认 Local-first Ollama、Node.js Worker、SQLite 队列和人工审核架构
+- [ ] Ollama 安装、模型下载、开机服务及真实资讯基准测试，待独立审批后执行
+
+### P7.1 安全修复
+
+- [x] 正式内容写接口统一服务端 `verifyAdmin`
+- [x] JWT 移除生产备用密钥，增加 HttpOnly Cookie、同源检查和 `authVersion` 注销失效
+- [x] 停用遗留 `Admin` 登录入口，仅保留 `User.role = ADMIN`
+- [x] 登录和注册增加持久化限流
+- [x] 上传按 `avatar`、`guestbook`、`admin-content` 隔离用途、身份、对象 key、大小和文件签名
+- [x] 留言图片校验上传者归属和一次性绑定，新增留言默认进入 `PENDING`
+- [x] 公开列表、详情、时间线、关系和相册统一隐藏未批准或不可见内容
+- [x] 移除 Next Image 本地/内网地址访问能力
+- [x] 新增 8 项安全回归测试和 `pnpm typecheck`
+
+### 阶段 Git 记录
+
+- `2fb0199 docs: add P7 AI ingestion implementation plan`
+- `3316d42 fix(security): enforce authenticated write access`
+- `3afaef0 fix(security): isolate uploads and public visibility`
+
+### 验证结果
+
+- [x] `pnpm test`：8/8 通过
+- [x] `pnpm typecheck`：通过
+- [x] 本次变更增量 ESLint：通过
+- [ ] 全量 ESLint：仍有 3 个既有脚本共 9 个 `no-explicit-any` 错误，与 P7 变更无关
+- [ ] `pnpm build`：Prisma generate、Next.js 编译和类型检查通过；本机缺少 `DATABASE_URL`，页面数据收集阶段停止
+- [x] 未执行 `prisma db seed`、数据库迁移、生产写入、部署或 main 合并
+
+### 当前下一步
+
+进入 P7.2 管理员工作台和 P7.3 草稿审核数据层；每阶段继续独立测试和提交。
