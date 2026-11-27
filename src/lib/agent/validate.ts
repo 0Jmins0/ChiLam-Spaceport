@@ -47,6 +47,21 @@ function validateCrossReferences(data: IngestionSubmissionV1): ValidationIssue[]
         message: '素材必须引用同一请求中的草稿',
       });
     }
+    const cacheSegments = asset.localCacheKey?.split('/') ?? [];
+    if (
+      asset.localCacheKey &&
+      (asset.localCacheKey.startsWith('/') ||
+        asset.localCacheKey.includes('\\') ||
+        asset.localCacheKey.includes(':') ||
+        !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(asset.localCacheKey) ||
+        cacheSegments.some((segment) => !segment || segment === '.' || segment === '..'))
+    ) {
+      issues.push({
+        path: `/assets/${index}/localCacheKey`,
+        code: 'format',
+        message: 'localCacheKey must be an opaque relative cache key',
+      });
+    }
   });
 
   data.drafts.forEach((draft, draftIndex) => {

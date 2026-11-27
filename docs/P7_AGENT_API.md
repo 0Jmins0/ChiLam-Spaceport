@@ -44,6 +44,8 @@ Every URL is checked before storage. Localhost, private IPs, metadata endpoints,
 
 The Agent recommendation is stored in `aiTargetType`; the formal `targetType` remains unset until an administrator confirms it. Asset records remain `IngestionAsset` candidates and never create `Media` records during ingestion.
 
+For a locally cached candidate, `localCacheKey` is an opaque Worker-relative identifier such as `assets/example.jpg`. It is not a server filesystem path and must not contain drive letters, backslashes, empty segments, `.` or `..`. Promotion additionally requires `mimeType`, `byteSize`, and `sha256`.
+
 ## Success response
 
 ```json
@@ -80,6 +82,61 @@ New submissions return HTTP 201. An accepted idempotent replay returns HTTP 200 
 ## Administrator JSON import
 
 `POST /api/admin/ingestion/import` accepts the same request body through the existing administrator HttpOnly session. The `/admin/import` page provides file and text import. This fallback also creates drafts only and uses the same URL, source, deduplication, and schema validation rules.
+
+## Approved asset promotion
+
+Candidate files remain in the Windows Worker cache until an administrator explicitly sets the asset to `APPROVED`, confirms authorization as `ALLOWED`, and requests promotion. The website never reads a path supplied by the Worker.
+
+Promotion uses an Agent credential with the `assets` scope:
+
+1. `GET /api/agent/v1/commands` returns at most one leased `PROMOTE_ASSET` command.
+2. The Worker resolves `localCacheKey` inside its configured cache root, re-checks size and SHA-256, and uploads to the short-lived presigned R2 URL using every `upload.requiredHeaders` value.
+3. The Worker calls `POST /api/agent/v1/assets/{assetId}/complete` with the command object key and result.
+4. The server verifies the R2 object with `HEAD` before creating a formal `Media` row.
+
+Command polling uses the same signing headers and canonical request rules as ingestion. The body is empty and every poll must use a fresh nonce and idempotency key. Example success response:
+
+```json
+{
+  "data": {
+    "requestId": "request-id",
+    "command": {
+      "commandId": "asset-id",
+      "type": "PROMOTE_ASSET",
+      "assetId": "asset-id",
+      "draftId": "draft-id",
+      "localCacheKey": "assets/example.jpg",
+      "objectKey": "images/ingestion/draft-id/asset-id-a1b2c3d4e5f6a7b8.jpg",
+      "expected": {
+        "sha256": "64-character-hex-digest",
+        "mimeType": "image/jpeg",
+        "fileSize": 123456
+      },
+      "upload": {
+        "key": "images/ingestion/draft-id/asset-id-a1b2c3d4e5f6a7b8.jpg",
+        "uploadUrl": "short-lived-presigned-url",
+        "requiredHeaders": {
+          "content-type": "image/jpeg",
+          "content-length": "123456",
+          "x-amz-meta-sha256": "64-character-hex-digest"
+        }
+      },
+      "leaseExpiresAt": "2026-11-27T14:00:00.000Z"
+    }
+  }
+}
+```
+
+Completion body:
+
+```json
+{
+  "success": true,
+  "objectKey": "images/ingestion/draft-id/asset-id-a1b2c3d4e5f6a7b8.jpg"
+}
+```
+
+On Worker failure, send `success: false` plus a bounded `error` string. A mismatched R2 object is rejected, marked `PROMOTION_FAILED`, and scheduled for administrator retry; no `Media` row is created. Repeated completion is idempotent after a successful promotion.
 
 ## Secret handling
 

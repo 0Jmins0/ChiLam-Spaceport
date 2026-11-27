@@ -28,6 +28,7 @@ export const INGESTION_LIMITS = {
   caption: 2_000,
   credit: 500,
   rightsNote: 2_000,
+  localCacheKey: 500,
 } as const;
 
 export const INGESTION_TARGET_TYPES = ['NEWS_ARTICLE', 'SOCIAL_POST', 'INTERVIEW'] as const;
@@ -121,6 +122,7 @@ export interface IngestionAssetV1 {
   type: IngestionAssetType;
   sourceUrl: string;
   originalPageUrl?: string;
+  localCacheKey?: string;
   discoveredAt: string;
   mimeType?: string;
   byteSize?: number;

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import type { DraftEditorAsset } from './DraftEditor';
 
 interface Props {
@@ -15,17 +16,27 @@ const inputClass =
   'mt-1 w-full rounded-md border border-border-gold bg-bg-darker px-2 py-2 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60';
 
 export function AssetReviewList(props: Props) {
+  const router = useRouter();
   return (
     <section className="rounded-md border border-border-gold bg-bg-dark/45">
-      <div className="border-b border-border-gold/50 px-4 py-3">
-        <h3 className="text-sm font-medium text-text-primary">
-          {'\u5019\u9009\u7d20\u6750'} ({props.assets.length})
-        </h3>
-        <p className="mt-1 text-xs text-text-muted">
-          {
-            '\u6388\u6743\u4e0d\u660e\u7684\u7d20\u6750\u4e0d\u5f97\u664b\u5347\u6216\u53d1\u5e03\u3002'
-          }
-        </p>
+      <div className="flex items-start justify-between gap-3 border-b border-border-gold/50 px-4 py-3">
+        <div>
+          <h3 className="text-sm font-medium text-text-primary">
+            {'\u5019\u9009\u7d20\u6750'} ({props.assets.length})
+          </h3>
+          <p className="mt-1 text-xs text-text-muted">
+            {
+              '\u6388\u6743\u4e0d\u660e\u7684\u7d20\u6750\u4e0d\u5f97\u664b\u5347\u6216\u53d1\u5e03\u3002'
+            }
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => router.refresh()}
+          className="shrink-0 rounded border border-border-gold px-2 py-1 text-xs text-text-secondary hover:border-accent hover:text-accent"
+        >
+          {'\u5237\u65b0\u72b6\u6001'}
+        </button>
       </div>
       {props.assets.length === 0 ? (
         <p className="px-4 py-8 text-center text-sm text-text-muted">
@@ -52,6 +63,12 @@ function AssetCard({
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const locked = disabled || ['PROMOTING', 'PROMOTED'].includes(asset.status);
+  const canPromote =
+    !disabled &&
+    ['APPROVED', 'PROMOTION_FAILED'].includes(asset.status) &&
+    asset.authorization === 'ALLOWED' &&
+    Boolean(asset.localObjectKey && asset.mimeType && asset.fileSize);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -79,6 +96,33 @@ function AssetCard({
       onUpdated(result.data.asset, result.data.draftVersion);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '\u4fdd\u5b58\u5931\u8d25');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function promote() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch(
+        `/api/admin/ingestion/drafts/${draftId}/assets/${asset.id}/promote`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ draftVersion }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          result.error?.message || result.error || '\u664b\u5347\u8bf7\u6c42\u5931\u8d25',
+        );
+      }
+      onUpdated(result.data.asset, result.data.draftVersion);
+      setMessage('\u5df2\u6392\u961f\uff0c\u7b49\u5f85\u672c\u5730 Worker \u4e0a\u4f20');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '\u664b\u5347\u8bf7\u6c42\u5931\u8d25');
     } finally {
       setBusy(false);
     }
@@ -139,8 +183,10 @@ function AssetCard({
           {'\u5ba1\u6838\u72b6\u6001'}
           <select
             name="status"
-            disabled={disabled || busy}
-            defaultValue={asset.status}
+            disabled={locked || busy}
+            defaultValue={
+              ['PENDING', 'APPROVED', 'REJECTED'].includes(asset.status) ? asset.status : 'APPROVED'
+            }
             className={inputClass}
           >
             <option value="PENDING">PENDING</option>
@@ -152,7 +198,7 @@ function AssetCard({
           {'\u6388\u6743\u72b6\u6001'}
           <select
             name="authorization"
-            disabled={disabled || busy}
+            disabled={locked || busy}
             defaultValue={asset.authorization}
             className={inputClass}
           >
@@ -168,7 +214,7 @@ function AssetCard({
           <input
             type="number"
             name="sortOrder"
-            disabled={disabled || busy}
+            disabled={locked || busy}
             min={0}
             max={10000}
             defaultValue={asset.sortOrder}
@@ -179,7 +225,7 @@ function AssetCard({
           <input
             type="checkbox"
             name="isCover"
-            disabled={disabled || busy}
+            disabled={locked || busy}
             defaultChecked={asset.isCover}
             className="h-4 w-4 accent-[var(--color-accent)]"
           />
@@ -190,7 +236,7 @@ function AssetCard({
         {'\u56fe\u7247\u8bf4\u660e'}
         <input
           name="caption"
-          disabled={disabled || busy}
+          disabled={locked || busy}
           defaultValue={asset.caption || ''}
           className={inputClass}
         />
@@ -199,7 +245,7 @@ function AssetCard({
         {'\u6388\u6743\u8bf4\u660e'}
         <input
           name="authorizationNote"
-          disabled={disabled || busy}
+          disabled={locked || busy}
           defaultValue={asset.authorizationNote || asset.copyrightNotice || ''}
           className={inputClass}
         />
@@ -208,22 +254,53 @@ function AssetCard({
         {'\u62d2\u7edd\u539f\u56e0'}
         <input
           name="rejectionReason"
-          disabled={disabled || busy}
+          disabled={locked || busy}
           defaultValue={asset.rejectionReason || ''}
           className={inputClass}
         />
       </label>
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <span className="text-xs text-red-200" role="status">
+      {asset.promotionError && (
+        <p className="mt-3 text-xs text-red-200">
+          {'\u664b\u5347\u5931\u8d25'}: {asset.promotionError}
+        </p>
+      )}
+      {asset.promotedMediaId && (
+        <p className="mt-3 text-xs text-emerald-200">
+          {'\u5df2\u521b\u5efa\u6b63\u5f0f Media'}: {asset.promotedMediaId}
+        </p>
+      )}
+      {!asset.localObjectKey && asset.type !== 'EMBED' && (
+        <p className="mt-3 text-xs text-amber-100">
+          {
+            '\u672c\u5730 Worker \u5c1a\u672a\u63d0\u4ea4\u7f13\u5b58\u952e\uff0c\u65e0\u6cd5\u664b\u5347\u3002'
+          }
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <span className="min-h-4 text-xs text-red-200" role="status">
           {message}
         </span>
-        <button
-          type="submit"
-          disabled={disabled || busy}
-          className="rounded-md border border-border-gold px-3 py-2 text-xs text-text-secondary hover:border-accent hover:text-accent disabled:opacity-40"
-        >
-          {'\u4fdd\u5b58\u7d20\u6750\u5ba1\u6838'}
-        </button>
+        <div className="flex gap-2">
+          {['APPROVED', 'PROMOTION_FAILED'].includes(asset.status) && (
+            <button
+              type="button"
+              disabled={!canPromote || busy}
+              onClick={promote}
+              className="rounded-md border border-accent px-3 py-2 text-xs text-accent hover:bg-accent hover:text-bg-darker disabled:opacity-40"
+            >
+              {asset.status === 'PROMOTION_FAILED'
+                ? '\u91cd\u8bd5\u664b\u5347'
+                : '\u664b\u5347\u5230\u6b63\u5f0f\u5a92\u4f53'}
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={locked || busy}
+            className="rounded-md border border-border-gold px-3 py-2 text-xs text-text-secondary hover:border-accent hover:text-accent disabled:opacity-40"
+          >
+            {'\u4fdd\u5b58\u7d20\u6750\u5ba1\u6838'}
+          </button>
+        </div>
       </div>
     </form>
   );

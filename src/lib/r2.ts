@@ -3,6 +3,7 @@ import {
   PutObjectCommand,
   DeleteObjectCommand,
   CopyObjectCommand,
+  HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -114,6 +115,39 @@ export function generateFinalKey(
   const random = Math.random().toString(36).substring(2, 8);
   const prefix = context ? `${sanitizeFilename(context)}-` : '';
   return `${folder}/${timestamp}-${prefix}${base}-${random}${ext ? `.${ext}` : ''}`;
+}
+
+function extensionForMimeType(mimeType: string): string {
+  const extensions: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'image/avif': 'avif',
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'audio/mpeg': 'mp3',
+    'audio/wav': 'wav',
+    'audio/ogg': 'ogg',
+    'audio/aac': 'aac',
+    'application/pdf': 'pdf',
+  };
+  const extension = extensions[mimeType];
+  if (!extension) throw new Error(`Unsupported ingestion asset MIME type: ${mimeType}`);
+  return extension;
+}
+
+export function generateIngestionAssetKey(
+  draftId: string,
+  assetId: string,
+  mimeType: string,
+  sha256: string,
+): string {
+  const folder = getFolderFromMimeType(mimeType);
+  const digest = sha256.toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid ingestion asset SHA-256');
+  return `${folder}/ingestion/${sanitizeFilename(draftId)}/${sanitizeFilename(assetId)}-${digest.slice(0, 16)}.${extensionForMimeType(mimeType)}`;
 }
 
 export function generateTempKey(
@@ -248,5 +282,54 @@ export async function getPresignedUploadUrlForKey(
     key,
     uploadUrl: await getSignedUrl(getR2Client(), command, { expiresIn: 3600 }),
     publicUrl: getPublicUrl(key),
+  };
+}
+
+export async function getPresignedIngestionUploadUrl(input: {
+  key: string;
+  mimeType: string;
+  fileSize: number;
+  sha256: string;
+  expiresIn?: number;
+}): Promise<{
+  key: string;
+  uploadUrl: string;
+  requiredHeaders: Record<string, string>;
+}> {
+  const metadata = { sha256: input.sha256.toLowerCase() };
+  const command = new PutObjectCommand({
+    Bucket: getBucketName(),
+    Key: input.key,
+    ContentType: input.mimeType,
+    ContentLength: input.fileSize,
+    Metadata: metadata,
+  });
+  return {
+    key: input.key,
+    uploadUrl: await getSignedUrl(getR2Client(), command, {
+      expiresIn: input.expiresIn ?? 900,
+    }),
+    requiredHeaders: {
+      'content-type': input.mimeType,
+      'content-length': String(input.fileSize),
+      'x-amz-meta-sha256': metadata.sha256,
+    },
+  };
+}
+
+export async function headFile(key: string): Promise<{
+  contentLength: number | null;
+  contentType: string | null;
+  sha256: string | null;
+  etag: string | null;
+}> {
+  const result = await getR2Client().send(
+    new HeadObjectCommand({ Bucket: getBucketName(), Key: key }),
+  );
+  return {
+    contentLength: typeof result.ContentLength === 'number' ? result.ContentLength : null,
+    contentType: result.ContentType || null,
+    sha256: result.Metadata?.sha256?.toLowerCase() || null,
+    etag: result.ETag?.replaceAll('"', '') || null,
   };
 }

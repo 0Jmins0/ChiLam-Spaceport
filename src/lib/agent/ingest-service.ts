@@ -228,6 +228,7 @@ export async function persistAgentSubmission(
                 type: asset.type as IngestionAssetType,
                 originalUrl: asset.sourceUrl,
                 normalizedUrl: normalizedAssetUrl,
+                localObjectKey: asset.localCacheKey,
                 fileHash: asset.sha256?.toLowerCase(),
                 perceptualHash: asset.perceptualHash,
                 mimeType: asset.mimeType,

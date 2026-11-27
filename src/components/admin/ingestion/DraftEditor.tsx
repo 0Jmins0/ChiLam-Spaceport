@@ -41,6 +41,10 @@ export interface DraftEditorAsset {
   caption: string | null;
   rejectionReason: string | null;
   promotedMediaId: string | null;
+  promotionError: string | null;
+  promotionObjectKey: string | null;
+  promotionAttemptCount: number;
+  promotionLeaseExpiresAt: string | null;
 }
 
 export interface DraftEditorData {

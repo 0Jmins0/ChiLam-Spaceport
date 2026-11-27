@@ -36,7 +36,19 @@
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["clientRunId", "sourceKey", "sourceName", "collectorVersion", "mode", "startedAt", "finishedAt", "outcome", "discoveredCount", "duplicateCount", "failedCount"],
+      "required": [
+        "clientRunId",
+        "sourceKey",
+        "sourceName",
+        "collectorVersion",
+        "mode",
+        "startedAt",
+        "finishedAt",
+        "outcome",
+        "discoveredCount",
+        "duplicateCount",
+        "failedCount"
+      ],
       "properties": {
         "clientRunId": { "$ref": "#/$defs/shortId" },
         "sourceKey": { "type": "string", "minLength": 1, "maxLength": 100 },
@@ -67,7 +79,16 @@
     "draft": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["clientDraftId", "sourceName", "sourcePlatform", "originalTitle", "originalUrl", "collectedAt", "targetType", "priority"],
+      "required": [
+        "clientDraftId",
+        "sourceName",
+        "sourcePlatform",
+        "originalTitle",
+        "originalUrl",
+        "collectedAt",
+        "targetType",
+        "priority"
+      ],
       "properties": {
         "clientDraftId": { "$ref": "#/$defs/shortId" },
         "externalContentId": { "$ref": "#/$defs/shortId" },
@@ -85,22 +106,48 @@
         "priority": { "enum": ["S", "A", "B", "C"] },
         "exclusiveCandidate": { "type": "boolean" },
         "exclusiveEvidence": { "type": "string", "maxLength": 2000 },
-        "tags": { "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 50 } },
-        "relationSuggestions": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/relation" } },
-        "assetIds": { "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/shortId" } },
-        "uncertainties": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 1000 } }
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 50 }
+        },
+        "relationSuggestions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/relation" }
+        },
+        "assetIds": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/shortId" }
+        },
+        "uncertainties": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 1000 }
+        }
       }
     },
     "asset": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["clientAssetId", "clientDraftId", "type", "sourceUrl", "discoveredAt", "rightsStatus"],
+      "required": [
+        "clientAssetId",
+        "clientDraftId",
+        "type",
+        "sourceUrl",
+        "discoveredAt",
+        "rightsStatus"
+      ],
       "properties": {
         "clientAssetId": { "$ref": "#/$defs/shortId" },
         "clientDraftId": { "$ref": "#/$defs/shortId" },
         "type": { "enum": ["IMAGE", "VIDEO", "AUDIO", "EMBED", "FILE"] },
         "sourceUrl": { "$ref": "#/$defs/url" },
         "originalPageUrl": { "$ref": "#/$defs/url" },
+        "localCacheKey": { "type": "string", "minLength": 1, "maxLength": 500 },
         "discoveredAt": { "type": "string", "format": "date-time" },
         "mimeType": { "type": "string", "maxLength": 100 },
         "byteSize": { "type": "integer", "minimum": 0, "maximum": 536870912 },
@@ -111,7 +158,9 @@
         "perceptualHash": { "type": "string", "maxLength": 128 },
         "caption": { "type": "string", "maxLength": 2000 },
         "credit": { "type": "string", "maxLength": 500 },
-        "rightsStatus": { "enum": ["UNKNOWN", "ALLOWED", "EMBED_ONLY", "REFERENCE_ONLY", "PROHIBITED"] },
+        "rightsStatus": {
+          "enum": ["UNKNOWN", "ALLOWED", "EMBED_ONLY", "REFERENCE_ONLY", "PROHIBITED"]
+        },
         "rightsNote": { "type": "string", "maxLength": 2000 },
         "suggestedCover": { "type": "boolean" },
         "sortOrder": { "type": "integer", "minimum": 0, "maximum": 1000 }
