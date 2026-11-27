@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { verifyUser } from '@/lib/auth';
+import { setUserSessionCookie, signUserToken, verifyUser } from '@/lib/auth';
 import bcrypt from 'bcryptjs';
 
 // PUT - 修改密码
@@ -52,12 +52,27 @@ export async function PUT(request: NextRequest) {
 
     const hashedPassword = await bcrypt.hash(body.newPassword, 12);
 
-    await prisma.user.update({
+    const updatedUser = await prisma.user.update({
       where: { id: user.id },
-      data: { password: hashedPassword },
+      data: {
+        password: hashedPassword,
+        authVersion: { increment: 1 },
+      },
+      select: {
+        id: true,
+        username: true,
+        authVersion: true,
+      },
     });
 
-    return NextResponse.json({ data: { success: true } });
+    const token = await signUserToken({
+      userId: updatedUser.id,
+      username: updatedUser.username,
+      authVersion: updatedUser.authVersion,
+    });
+    const response = NextResponse.json({ data: { success: true, token } });
+    setUserSessionCookie(response, token);
+    return response;
   } catch (error) {
     console.error('修改密码失败:', error);
     return NextResponse.json(

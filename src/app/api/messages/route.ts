@@ -4,6 +4,12 @@ import { GuestbookTab } from '@/generated/prisma/client';
 import { getGuestbookEntries } from '@/lib/queries/guestbook';
 import { verifyUser } from '@/lib/auth';
 import type { MessageTab } from '@/lib/types';
+import {
+  assertGuestbookMediaAvailable,
+  GuestbookMediaError,
+  isTransactionConflict,
+  parseGuestbookImageId,
+} from './guestbook-media';
 
 const validTabs: MessageTab[] = ['message', 'story', 'feedback'];
 const tabMap: Record<MessageTab, GuestbookTab> = {
@@ -67,6 +73,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
+    const imageId = parseGuestbookImageId(body.imageId);
 
     // 必填字段验证
     if (!body.content?.trim()) {
@@ -84,33 +91,58 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const guestbook = await prisma.guestbook.create({
-      data: {
-        nickname: user.displayName || user.username,
-        content: body.content.trim(),
-        tab: tabMap[tab],
-        storyTags: body.storyTags || [],
-        relatedYear: body.relatedYear ? Number(body.relatedYear) : null,
-        status: 'APPROVED',
-        userId: user.id,
-        ...(body.imageId ? { images: { connect: { id: body.imageId } } } : {}),
-        ...(body.imageCropData ? { imageCropData: body.imageCropData } : {}),
-        ...(body.imageAsBackground !== undefined
-          ? { imageAsBackground: body.imageAsBackground }
-          : {}),
-      },
-    });
+    const guestbook = await prisma.$transaction(
+      async (tx) => {
+        if (imageId) {
+          await assertGuestbookMediaAvailable(tx, imageId, user.id);
+        }
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        postsCount: { increment: 1 },
-        starlight: { increment: 5 },
-      },
-    });
+        const created = await tx.guestbook.create({
+          data: {
+            nickname: user.displayName || user.username,
+            content: body.content.trim(),
+            tab: tabMap[tab],
+            storyTags: body.storyTags || [],
+            relatedYear: body.relatedYear ? Number(body.relatedYear) : null,
+            status: 'PENDING',
+            userId: user.id,
+            ...(imageId ? { images: { connect: { id: imageId } } } : {}),
+            ...(imageId && body.imageCropData ? { imageCropData: body.imageCropData } : {}),
+            ...(imageId && body.imageAsBackground !== undefined
+              ? { imageAsBackground: body.imageAsBackground }
+              : {}),
+          },
+        });
 
-    return NextResponse.json({ data: { id: guestbook.id, status: 'APPROVED' } }, { status: 201 });
+        await tx.user.update({
+          where: { id: user.id },
+          data: {
+            postsCount: { increment: 1 },
+            starlight: { increment: 5 },
+          },
+        });
+
+        return created;
+      },
+      { isolationLevel: 'Serializable' },
+    );
+
+    return NextResponse.json({ data: { id: guestbook.id, status: 'PENDING' } }, { status: 201 });
   } catch (error) {
+    if (error instanceof GuestbookMediaError) {
+      return NextResponse.json(
+        { error: { message: error.message, code: error.code } },
+        { status: error.status },
+      );
+    }
+
+    if (isTransactionConflict(error)) {
+      return NextResponse.json(
+        { error: { message: '图片正在被使用，请重新上传', code: 'IMAGE_ALREADY_BOUND' } },
+        { status: 409 },
+      );
+    }
+
     console.error('创建留言失败:', error);
     return NextResponse.json(
       { error: { message: '服务器错误', code: 'INTERNAL_ERROR' } },

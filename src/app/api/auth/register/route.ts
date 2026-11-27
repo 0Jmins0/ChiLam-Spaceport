@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
-import { signUserToken } from '@/lib/auth';
+import { setUserSessionCookie, signUserToken } from '@/lib/auth';
 import { isForbiddenUsername } from '@/lib/username-validator';
+import { consumeRateLimit, getRequestIp, rateLimitResponse } from '@/lib/auth-rate-limit';
 
 export async function POST(request: Request) {
   try {
@@ -17,6 +18,21 @@ export async function POST(request: Request) {
     }
 
     const trimmedUsername = username.trim();
+
+    const registrationLimit = await consumeRateLimit({
+      scope: 'register-ip',
+      identity: getRequestIp(request),
+      limit: 5,
+      windowMs: 60 * 60 * 1000,
+      blockMs: 60 * 60 * 1000,
+    });
+    if (!registrationLimit.allowed) {
+      const limited = rateLimitResponse(registrationLimit);
+      return NextResponse.json(limited.body, {
+        status: limited.status,
+        headers: limited.headers,
+      });
+    }
 
     if (trimmedUsername.length < 2 || trimmedUsername.length > 20) {
       return NextResponse.json(
@@ -56,9 +72,13 @@ export async function POST(request: Request) {
       },
     });
 
-    const token = await signUserToken({ userId: user.id, username: user.username });
+    const token = await signUserToken({
+      userId: user.id,
+      username: user.username,
+      authVersion: user.authVersion,
+    });
 
-    return NextResponse.json(
+    const response = NextResponse.json(
       {
         data: {
           token,
@@ -73,6 +93,8 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     );
+    setUserSessionCookie(response, token);
+    return response;
   } catch (error) {
     console.error('注册失败:', error);
     return NextResponse.json(

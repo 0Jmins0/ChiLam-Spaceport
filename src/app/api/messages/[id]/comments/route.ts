@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCommentsByTarget } from '@/lib/queries/guestbook';
 import { verifyUser } from '@/lib/auth';
+import {
+  assertGuestbookMediaAvailable,
+  GuestbookMediaError,
+  isTransactionConflict,
+  parseGuestbookImageId,
+} from '../../guestbook-media';
 
 // GET - 获取评论列表
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -54,6 +60,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     const { id } = await params;
     const body = await request.json();
+    const imageId = parseGuestbookImageId(body.imageId);
 
     // 验证
     if (!body.content?.trim()) {
@@ -71,49 +78,62 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
 
     // 确认留言存在
-    const guestbook = await prisma.guestbook.findUnique({
-      where: { id },
-      select: { id: true, userId: true },
-    });
-    if (!guestbook) {
+    const comment = await prisma.$transaction(
+      async (tx) => {
+        const guestbook = await tx.guestbook.findFirst({
+          where: { id, status: 'APPROVED' },
+          select: { id: true, userId: true },
+        });
+        if (!guestbook) {
+          return null;
+        }
+
+        if (imageId) {
+          await assertGuestbookMediaAvailable(tx, imageId, user.id);
+        }
+
+        const created = await tx.comment.create({
+          data: {
+            targetType: 'guestbook',
+            targetId: id,
+            nickname: user.displayName || user.username,
+            content: body.content.trim(),
+            userId: user.id,
+            ...(imageId ? { imageId } : {}),
+          },
+          include: {
+            image: true,
+          },
+        });
+
+        await tx.user.update({
+          where: { id: user.id },
+          data: {
+            givenCommentsCount: { increment: 1 },
+            starlight: { increment: 2 },
+          },
+        });
+
+        if (guestbook.userId) {
+          await tx.user.update({
+            where: { id: guestbook.userId },
+            data: {
+              receivedCommentsCount: { increment: 1 },
+              starlight: { increment: 1 },
+            },
+          });
+        }
+
+        return created;
+      },
+      { isolationLevel: 'Serializable' },
+    );
+
+    if (!comment) {
       return NextResponse.json(
         { error: { message: '留言不存在', code: 'NOT_FOUND' } },
         { status: 404 },
       );
-    }
-
-    const comment = await prisma.comment.create({
-      data: {
-        targetType: 'guestbook',
-        targetId: id,
-        nickname: user.displayName || user.username,
-        content: body.content.trim(),
-        userId: user.id,
-        ...(body.imageId ? { imageId: body.imageId } : {}),
-      },
-      include: {
-        image: true,
-      },
-    });
-
-    // 更新发评论者的统计
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        givenCommentsCount: { increment: 1 },
-        starlight: { increment: 2 },
-      },
-    });
-
-    // 如果留言有作者，更新收到评论的统计
-    if (guestbook.userId) {
-      await prisma.user.update({
-        where: { id: guestbook.userId },
-        data: {
-          receivedCommentsCount: { increment: 1 },
-          starlight: { increment: 1 },
-        },
-      });
     }
 
     return NextResponse.json(
@@ -130,6 +150,20 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       { status: 201 },
     );
   } catch (error) {
+    if (error instanceof GuestbookMediaError) {
+      return NextResponse.json(
+        { error: { message: error.message, code: error.code } },
+        { status: error.status },
+      );
+    }
+
+    if (isTransactionConflict(error)) {
+      return NextResponse.json(
+        { error: { message: '图片正在被使用，请重新上传', code: 'IMAGE_ALREADY_BOUND' } },
+        { status: 409 },
+      );
+    }
+
     console.error('创建评论失败:', error);
     return NextResponse.json(
       { error: { message: '服务器错误', code: 'INTERNAL_ERROR' } },

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { verifyAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -9,6 +10,11 @@ export async function POST(
   { params }: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const admin = await verifyAdmin(request);
+    if (!admin) {
+      return NextResponse.json({ error: '未授权访问' }, { status: 401 });
+    }
+
     const { slug } = await params;
     const { productionId } = await request.json();
 
@@ -75,6 +81,11 @@ export async function DELETE(
   { params }: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const admin = await verifyAdmin(request);
+    if (!admin) {
+      return NextResponse.json({ error: '未授权访问' }, { status: 401 });
+    }
+
     const { slug } = await params;
     const { productionId } = await request.json();
 

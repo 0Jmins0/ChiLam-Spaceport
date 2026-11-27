@@ -677,6 +677,7 @@ model User {
   avatar                String?
   isActive              Boolean    @default(true)  @map("is_active")
   role                  UserRole   @default(USER)
+  authVersion           Int        @default(0) @map("auth_version")
 
   // 互动统计（冗余计数，写入时维护）
   postsCount            Int        @default(0) @map("posts_count")
@@ -740,6 +741,22 @@ model Admin {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("admins")
+}
+
+/// 登录和注册接口的持久化限流记录，仅保存哈希后的访问键
+model AuthRateLimit {
+  id             String    @id
+  scope          String
+  attempts       Int       @default(0)
+  windowStartedAt DateTime @map("window_started_at")
+  blockedUntil   DateTime? @map("blocked_until")
+  expiresAt      DateTime  @map("expires_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([scope])
+  @@index([expiresAt])
+  @@map("auth_rate_limits")
 }
 
 /// 相册集

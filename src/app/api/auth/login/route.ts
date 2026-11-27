@@ -1,7 +1,13 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
-import { signUserToken } from '@/lib/auth';
+import { setUserSessionCookie, signUserToken } from '@/lib/auth';
+import {
+  clearRateLimit,
+  consumeRateLimit,
+  getRequestIp,
+  rateLimitResponse,
+} from '@/lib/auth-rate-limit';
 
 export async function POST(request: Request) {
   try {
@@ -13,6 +19,32 @@ export async function POST(request: Request) {
         { error: { message: '用户名和密码为必填项', code: 'VALIDATION_ERROR' } },
         { status: 400 },
       );
+    }
+
+    const normalizedUsername = username.trim().toLowerCase();
+    const ip = getRequestIp(request);
+    const [accountLimit, ipLimit] = await Promise.all([
+      consumeRateLimit({
+        scope: 'login-account',
+        identity: `${ip}:${normalizedUsername}`,
+        limit: 10,
+        windowMs: 15 * 60 * 1000,
+      }),
+      consumeRateLimit({
+        scope: 'login-ip',
+        identity: ip,
+        limit: 50,
+        windowMs: 15 * 60 * 1000,
+      }),
+    ]);
+
+    const denied = !accountLimit.allowed ? accountLimit : !ipLimit.allowed ? ipLimit : null;
+    if (denied) {
+      const limited = rateLimitResponse(denied);
+      return NextResponse.json(limited.body, {
+        status: limited.status,
+        headers: limited.headers,
+      });
     }
 
     const user = await prisma.user.findUnique({ where: { username: username.trim() } });
@@ -38,9 +70,14 @@ export async function POST(request: Request) {
       );
     }
 
-    const token = await signUserToken({ userId: user.id, username: user.username });
+    const token = await signUserToken({
+      userId: user.id,
+      username: user.username,
+      authVersion: user.authVersion,
+    });
+    await clearRateLimit(accountLimit.key);
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       data: {
         token,
         user: {
@@ -52,6 +89,8 @@ export async function POST(request: Request) {
         },
       },
     });
+    setUserSessionCookie(response, token);
+    return response;
   } catch (error) {
     console.error('登录失败:', error);
     return NextResponse.json(

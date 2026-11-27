@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { verifyAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getGuestbookById } from '@/lib/queries/guestbook';
 
@@ -28,6 +29,11 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
 // PUT - 更新留言（管理端）
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const admin = await verifyAdmin(request);
+    if (!admin) {
+      return NextResponse.json({ error: '未授权访问' }, { status: 401 });
+    }
+
     const { id } = await params;
     const body = await request.json();
 
@@ -61,10 +67,15 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
 // DELETE - 删除留言
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
+    const admin = await verifyAdmin(request);
+    if (!admin) {
+      return NextResponse.json({ error: '未授权访问' }, { status: 401 });
+    }
+
     const { id } = await params;
 
     const existing = await prisma.guestbook.findUnique({ where: { id } });

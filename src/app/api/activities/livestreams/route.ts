@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { verifyAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getLivestreams } from '@/lib/queries/activities';
 
@@ -30,9 +31,14 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST - 创建直播
+// POST - 创建直播（管理端）
 export async function POST(request: NextRequest) {
   try {
+    const admin = await verifyAdmin(request);
+    if (!admin) {
+      return NextResponse.json({ error: '未授权访问' }, { status: 401 });
+    }
+
     const body = await request.json();
 
     if (!body.slug || !body.title || !body.date || !body.platform) {
