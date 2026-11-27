@@ -1,5 +1,5 @@
 import { normalizeUrl } from '#src/dedupe';
-import type { NormalizedFeedItem } from '#src/types';
+import type { FeedMediaType, NormalizedFeedItem, NormalizedFeedMedia } from '#src/types';
 
 export interface ParsedFeed {
   format: 'RSS' | 'ATOM';
@@ -8,6 +8,7 @@ export interface ParsedFeed {
 }
 
 const XML_NAME_PREFIX = '(?:[\\w.-]+:)?';
+const MAX_MEDIA_PER_ITEM = 20;
 
 function decodeEntities(value: string): string {
   const named: Record<string, string> = {
@@ -78,6 +79,86 @@ function atomLink(block: string): string | null {
   return fallback;
 }
 
+function normalizedMimeType(value: string | null): string | undefined {
+  if (!value) return undefined;
+  const mimeType = value.split(';', 1)[0]?.trim().toLowerCase();
+  return mimeType && /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(mimeType)
+    ? mimeType.slice(0, 100)
+    : undefined;
+}
+
+function mediaType(
+  mimeType: string | undefined,
+  medium: string | null,
+  thumbnail: boolean,
+): FeedMediaType | null {
+  if (mimeType?.startsWith('image/')) return 'IMAGE';
+  if (mimeType?.startsWith('video/')) return 'VIDEO';
+  if (mimeType?.startsWith('audio/')) return 'AUDIO';
+  if (mimeType) return 'FILE';
+
+  switch (medium?.trim().toLowerCase()) {
+    case 'image':
+      return 'IMAGE';
+    case 'video':
+      return 'VIDEO';
+    case 'audio':
+      return 'AUDIO';
+    case 'document':
+    case 'file':
+      return 'FILE';
+    default:
+      return thumbnail ? 'IMAGE' : null;
+  }
+}
+
+function mediaUrl(value: string | null, feedUrl: string): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value.trim(), feedUrl);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    return normalizeUrl(url.toString());
+  } catch {
+    return null;
+  }
+}
+
+function feedMedia(block: string, feedUrl: string, atom: boolean): NormalizedFeedMedia[] {
+  const candidates: Array<{ index: number; media: NormalizedFeedMedia }> = [];
+  const pattern = /<(media:content|media:thumbnail|enclosure|(?:[\w.-]+:)?link)\b([^>]*)>/gi;
+  for (const match of block.matchAll(pattern)) {
+    const elementName = match[1].toLowerCase();
+    const attributes = match[2] ?? '';
+    const isAtomEnclosure = atom && elementName.endsWith('link');
+    if (isAtomEnclosure && attribute(attributes, 'rel')?.trim().toLowerCase() !== 'enclosure') {
+      continue;
+    }
+    if (!atom && elementName.endsWith('link')) continue;
+
+    const thumbnail = elementName === 'media:thumbnail';
+    const rawUrl = isAtomEnclosure ? attribute(attributes, 'href') : attribute(attributes, 'url');
+    const url = mediaUrl(rawUrl, feedUrl);
+    if (!url) continue;
+    const mimeType = normalizedMimeType(attribute(attributes, 'type'));
+    const type = mediaType(mimeType, attribute(attributes, 'medium'), thumbnail);
+    if (!type) continue;
+    candidates.push({
+      index: match.index ?? 0,
+      media: { url, type, ...(mimeType ? { mimeType } : {}) },
+    });
+  }
+
+  const output: NormalizedFeedMedia[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates.sort((left, right) => left.index - right.index)) {
+    if (seen.has(candidate.media.url)) continue;
+    seen.add(candidate.media.url);
+    output.push(candidate.media);
+    if (output.length >= MAX_MEDIA_PER_ITEM) break;
+  }
+  return output;
+}
+
 function canonicalLink(value: string | null, feedUrl: string): string | null {
   if (!value) return null;
   try {
@@ -119,6 +200,7 @@ function parseRssItem(
     publishedAt: timestamp(element(block, 'pubDate') ?? element(block, 'date')),
     updatedAt: timestamp(element(block, 'updated')),
     summary: cleanText(description, 20_000),
+    media: feedMedia(block, context.feedUrl, false),
     ...context,
   };
 }
@@ -139,6 +221,7 @@ function parseAtomEntry(
     publishedAt: timestamp(element(block, 'published')),
     updatedAt: timestamp(element(block, 'updated')),
     summary: cleanText(summary, 20_000),
+    media: feedMedia(block, context.feedUrl, true),
     ...context,
   };
 }

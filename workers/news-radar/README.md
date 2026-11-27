@@ -17,6 +17,7 @@ Windows 本地资讯采编 Worker 骨架。运行时要求 Node.js 24，默认�
 - HMAC-SHA256 Agent v1 签名提交，包含时间戳、nonce、幂等键和请求体哈希。
 - 仅回环地址可访问的 `/health` 和 `/metrics`，包括队列积压、Ollama 状态和 NVIDIA GPU 指标。
 - 可配置 RSS 2.0 / Atom 采集，支持 ETag、Last-Modified、304、来源断点、最近 7 天滚动补查和规范化 `ai_job`。
+- 从 `media:content`、`media:thumbnail`、RSS `enclosure` 和 Atom `link rel=enclosure` 发现候选媒体元数据；单条最多 20 个，只记录公开 URL、类型和 Feed 声明的 MIME，不下载媒体文件。
 - RSS AI 编排在 `relevant=true` 时生成 ingestion v1 单草稿并持久化到 `outbox`；稳定指纹同时约束本地 dedupe key 与服务端 idempotency key。
 - RSS 请求执行 URL 初筛、A/AAAA 全量检查、重定向逐跳复核、连接地址固定和 `remoteAddress` 校验。
 - 串行媒体晋升执行器：签名轮询命令、私有缓存复核、流式 PUT 和签名完成回报。
@@ -79,6 +80,8 @@ $env:NEWS_RADAR_CONFIG = 'D:\Workspace\ChiLam-Spaceport\workers\news-radar\confi
 启动时配置会同步到 `source_state`。也可以由受控管理流程直接写入 `source_state`，但 `metadata_json` 必须包含 `adapter: "RSS_ATOM"`、URL、启用状态、间隔、超时和单次条目上限。`nextCheckAt`、最近结果、HTTP 状态、ETag、Last-Modified 和 checkpoint 由 Worker 维护，不应由采集内容覆盖。
 
 采集器只下载 Feed 本身，不自动抓取条目正文，不提交 Cookie、登录凭证，不绕过验证码、付费墙或访问控制。HTTP `401`、`403`、`407`、`451` 以及返回 HTML 的 Feed 入口记录为 `ACCESS_RESTRICTED`；HTTP `204`、空增量和 `304` 记录为无更新，不与访问受限混淆。ingestion v1 暂无 `NO_UPDATE` outcome，因此 `204`/`304` 的 run-only 记录使用 `SUCCESS` 且三个计数均为 0；来源已禁用时，残留 fetch job 只在本地结束，不提交运行记录，避免把服务端来源状态重新标记为成功。
+
+Feed 媒体发现只解析条目内公开声明的元数据，不请求候选 URL、不探测文件大小或哈希，也不推断版权、摄影师或授权状态。相关资讯提交的候选资产固定为 `rightsStatus: UNKNOWN`，必须由管理员核验授权后才能进入后续私有缓存和正式媒体流程；AI 判定为不相关的条目不会提交候选资产。
 
 ### 媒体晋升
 

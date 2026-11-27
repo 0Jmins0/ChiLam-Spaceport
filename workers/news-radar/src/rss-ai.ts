@@ -1,15 +1,16 @@
 import { NEWS_ANALYSIS_SCHEMA } from '#src/ai-tasks';
-import { sha256 } from '#src/dedupe';
+import { normalizeUrl, sha256 } from '#src/dedupe';
 import type { JsonSchema } from '#src/json-schema';
 import type { OllamaMessage, OllamaProvider, StructuredInferenceResult } from '#src/ollama';
 import { JobQueue } from '#src/queue';
 import { RSS_AI_JOB_KIND } from '#src/rss-atom';
 import { assertSafeHttpUrl } from '#src/safe-http';
-import type { NormalizedFeedItem, QueueJob } from '#src/types';
+import type { NormalizedFeedItem, NormalizedFeedMedia, QueueJob } from '#src/types';
 
 export const RSS_OUTBOX_JOB_KIND = 'rss_ingestion_v1_submit';
 export const MISSING_SOURCE_DATE_UNCERTAINTY =
   'Original publication date is missing and requires manual verification.';
+export const FEED_MEDIA_RIGHTS_NOTE = '仅从公开 Feed 元数据发现，未验证授权';
 
 interface NewsAnalysisResult {
   relevant: boolean;
@@ -83,6 +84,34 @@ function optionalSourceText(value: unknown, maxLength: number): string | undefin
   return normalized || undefined;
 }
 
+function acceptedMedia(value: unknown): NormalizedFeedMedia[] {
+  if (!Array.isArray(value)) return [];
+  const output: NormalizedFeedMedia[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<NormalizedFeedMedia>;
+    if (!candidate.url || !['IMAGE', 'VIDEO', 'AUDIO', 'FILE'].includes(candidate.type ?? '')) {
+      continue;
+    }
+    try {
+      const url = normalizeUrl(assertSafeHttpUrl(candidate.url).toString());
+      if (seen.has(url)) continue;
+      seen.add(url);
+      const mimeType = optionalSourceText(candidate.mimeType, 100);
+      output.push({
+        url,
+        type: candidate.type as NormalizedFeedMedia['type'],
+        ...(mimeType ? { mimeType } : {}),
+      });
+      if (output.length >= 20) break;
+    } catch {
+      continue;
+    }
+  }
+  return output;
+}
+
 function requireCandidate(value: unknown): NormalizedFeedItem & { url: string } {
   if (!value || typeof value !== 'object') throw new Error('RSS AI candidate is missing');
   const candidate = value as Partial<NormalizedFeedItem>;
@@ -91,7 +120,9 @@ function requireCandidate(value: unknown): NormalizedFeedItem & { url: string } 
   }
   if (!candidate.url) throw new Error('RSS AI candidate URL is missing; ingestion was not queued');
   const url = assertSafeHttpUrl(candidate.url).toString();
-  return { ...candidate, url } as NormalizedFeedItem & { url: string };
+  return { ...candidate, url, media: acceptedMedia(candidate.media) } as NormalizedFeedItem & {
+    url: string;
+  };
 }
 
 export class RssAiOrchestrator {
@@ -152,6 +183,19 @@ export class RssAiOrchestrator {
     const aiSummary = trimTo(result.data.simplifiedChineseSummary, 5000);
     const aiCategory = trimTo(result.data.category, 120);
     const exclusiveEvidence = optionalSourceText(result.data.exclusiveEvidence, 2000);
+    const assets = candidate.media.slice(0, 20).map((media, index) => ({
+      clientAssetId: `rss-asset-${sha256(`${clientDraftId}\n${media.url}`)}`,
+      clientDraftId,
+      type: media.type,
+      sourceUrl: media.url,
+      originalPageUrl: originalUrl,
+      discoveredAt: collectedAt,
+      ...(media.mimeType ? { mimeType: trimTo(media.mimeType, 100) } : {}),
+      rightsStatus: 'UNKNOWN' as const,
+      rightsNote: FEED_MEDIA_RIGHTS_NOTE,
+      sortOrder: index,
+    }));
+    const assetIds = assets.map((asset) => asset.clientAssetId);
     const submission = {
       schemaVersion: '1.0',
       submittedAt: processedAt,
@@ -191,10 +235,11 @@ export class RssAiOrchestrator {
           exclusiveCandidate: result.data.exclusiveCandidate,
           ...(exclusiveEvidence ? { exclusiveEvidence } : {}),
           tags,
+          ...(assetIds.length > 0 ? { assetIds } : {}),
           uncertainties,
         },
       ],
-      assets: [],
+      assets,
     };
     const outbox = this.queue.enqueueIfAbsent(
       'outbox',

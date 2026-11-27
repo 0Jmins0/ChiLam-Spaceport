@@ -10,7 +10,11 @@ import { sha256 } from '#src/dedupe';
 import type { OllamaProvider, StructuredInferenceResult } from '#src/ollama';
 import { JobQueue } from '#src/queue';
 import { RSS_AI_JOB_KIND } from '#src/rss-atom';
-import { MISSING_SOURCE_DATE_UNCERTAINTY, RssAiOrchestrator } from '#src/rss-ai';
+import {
+  FEED_MEDIA_RIGHTS_NOTE,
+  MISSING_SOURCE_DATE_UNCERTAINTY,
+  RssAiOrchestrator,
+} from '#src/rss-ai';
 import type { NormalizedFeedItem } from '#src/types';
 
 const relevantResult = {
@@ -61,6 +65,7 @@ function candidate(overrides: Partial<NormalizedFeedItem> = {}): NormalizedFeedI
     sourceName: 'Source A',
     sourceKey: 'source-a',
     feedUrl: 'https://example.com/feed.xml',
+    media: [],
     ...overrides,
   };
 }
@@ -142,7 +147,14 @@ test('queues one stable ingestion v1 outbox submission for a relevant RSS item',
 test('completes an irrelevant RSS analysis without creating outbox work', async () => {
   await withQueue(async (database, queue) => {
     const now = new Date('2026-11-27T08:00:00.000Z');
-    const job = enqueueAndClaim(queue, candidate({ publishedAt: now.toISOString() }), now);
+    const job = enqueueAndClaim(
+      queue,
+      candidate({
+        publishedAt: now.toISOString(),
+        media: [{ url: 'https://example.com/image.jpg', type: 'IMAGE' }],
+      }),
+      now,
+    );
     const result = (await new RssAiOrchestrator(
       provider({ relevant: false }),
       queue,
@@ -153,6 +165,70 @@ test('completes an irrelevant RSS analysis without creating outbox work', async 
       count: number;
     };
     assert.equal(count.count, 0);
+  });
+});
+
+test('adds stable UNKNOWN-rights assets only to relevant RSS submissions', async () => {
+  await withQueue(async (database, queue) => {
+    const now = new Date('2026-11-27T08:00:00.000Z');
+    const item = candidate({
+      media: [
+        {
+          url: 'https://cdn.example.com/photo.jpg?utm_source=feed',
+          type: 'IMAGE',
+          mimeType: 'image/jpeg',
+        },
+        { url: 'https://cdn.example.com/video.mp4', type: 'VIDEO', mimeType: 'video/mp4' },
+      ],
+    });
+    const job = enqueueAndClaim(queue, item, now);
+    const orchestrator = new RssAiOrchestrator(provider(relevantResult), queue, () => now);
+    await orchestrator.process(job);
+    await orchestrator.process(job);
+
+    const rows = database.connection.prepare('SELECT payload_json FROM outbox').all() as Array<{
+      payload_json: string;
+    }>;
+    assert.equal(rows.length, 1);
+    const submission = JSON.parse(rows[0].payload_json).submission as {
+      drafts: Array<{ clientDraftId: string; assetIds: string[] }>;
+      assets: Array<Record<string, unknown>>;
+    };
+    const draft = submission.drafts[0];
+    const expectedImageId = `rss-asset-${sha256(`${draft.clientDraftId}\nhttps://cdn.example.com/photo.jpg`)}`;
+    const expectedVideoId = `rss-asset-${sha256(`${draft.clientDraftId}\nhttps://cdn.example.com/video.mp4`)}`;
+    assert.deepEqual(draft.assetIds, [expectedImageId, expectedVideoId]);
+    assert.deepEqual(submission.assets, [
+      {
+        clientAssetId: expectedImageId,
+        clientDraftId: draft.clientDraftId,
+        type: 'IMAGE',
+        sourceUrl: 'https://cdn.example.com/photo.jpg',
+        originalPageUrl: 'https://example.com/news/one',
+        discoveredAt: now.toISOString(),
+        mimeType: 'image/jpeg',
+        rightsStatus: 'UNKNOWN',
+        rightsNote: FEED_MEDIA_RIGHTS_NOTE,
+        sortOrder: 0,
+      },
+      {
+        clientAssetId: expectedVideoId,
+        clientDraftId: draft.clientDraftId,
+        type: 'VIDEO',
+        sourceUrl: 'https://cdn.example.com/video.mp4',
+        originalPageUrl: 'https://example.com/news/one',
+        discoveredAt: now.toISOString(),
+        mimeType: 'video/mp4',
+        rightsStatus: 'UNKNOWN',
+        rightsNote: FEED_MEDIA_RIGHTS_NOTE,
+        sortOrder: 1,
+      },
+    ]);
+    for (const asset of submission.assets) {
+      assert.equal('localCacheKey' in asset, false);
+      assert.equal('sha256' in asset, false);
+      assert.equal('credit' in asset, false);
+    }
   });
 });
 

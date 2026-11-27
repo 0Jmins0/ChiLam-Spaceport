@@ -53,6 +53,14 @@ export interface GpuMetrics {
   error?: string;
 }
 
+export type FeedMediaType = 'IMAGE' | 'VIDEO' | 'AUDIO' | 'FILE';
+
+export interface NormalizedFeedMedia {
+  url: string;
+  type: FeedMediaType;
+  mimeType?: string;
+}
+
 export interface NormalizedFeedItem {
   externalId: string | null;
   title: string;
@@ -63,4 +71,5 @@ export interface NormalizedFeedItem {
   sourceName: string;
   sourceKey: string;
   feedUrl: string;
+  media: NormalizedFeedMedia[];
 }
