@@ -3,6 +3,7 @@ import { AssetAcquisitionProcessor, MAX_ACQUISITION_BYTES } from '#src/asset-acq
 import { AssetPromotionRuntime } from '#src/asset-promotion';
 import { loadConfig } from '#src/config';
 import { RadarDatabase } from '#src/database';
+import { EvaluationInputError, evaluateFile, evaluationErrorPayload } from '#src/evaluation';
 import { HealthService, NvidiaSmiGpuMetricsProvider } from '#src/metrics';
 import { HeartbeatRuntime } from '#src/heartbeat';
 import {
@@ -22,13 +23,38 @@ import { StateStore } from '#src/state';
 import { NewsRadarWorker } from '#src/worker';
 
 const command = process.argv[2] ?? 'start';
-const config = loadConfig();
-const database = new RadarDatabase(config.databasePath);
-database.migrate();
-const queue = new JobQueue(database);
-const ollama = new OllamaProvider(config.ollama);
+
+async function runEvaluationCommand(): Promise<void> {
+  try {
+    const datasetPath = process.argv[3];
+    if (!datasetPath) {
+      throw new EvaluationInputError(
+        'MISSING_ARGUMENT',
+        'Evaluation dataset argument is required.',
+      );
+    }
+    console.log(JSON.stringify(await evaluateFile(datasetPath), null, 2));
+  } catch (error) {
+    console.error(JSON.stringify(evaluationErrorPayload(error), null, 2));
+    process.exitCode = 1;
+  }
+}
+
+let activeDatabase: RadarDatabase | undefined;
 
 async function main(): Promise<void> {
+  if (command === 'evaluate') {
+    await runEvaluationCommand();
+    return;
+  }
+
+  const config = loadConfig();
+  const database = new RadarDatabase(config.databasePath);
+  activeDatabase = database;
+  database.migrate();
+  const queue = new JobQueue(database);
+  const ollama = new OllamaProvider(config.ollama);
+
   if (command === 'migrate') {
     console.log(JSON.stringify({ migrated: true, database: database.path }));
     database.close();
@@ -153,6 +179,6 @@ main().catch((error) => {
       error: error instanceof Error ? error.message : String(error),
     }),
   );
-  database.close();
+  activeDatabase?.close();
   process.exitCode = 1;
 });

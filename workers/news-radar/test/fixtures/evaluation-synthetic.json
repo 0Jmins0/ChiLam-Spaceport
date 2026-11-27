@@ -1,0 +1,167 @@
+{
+  "schemaVersion": "p7.8-evaluation-v1",
+  "datasetId": "synthetic-week-v1",
+  "records": [
+    {
+      "id": "record-001",
+      "status": "EVALUATED",
+      "expected": {
+        "discovered": true,
+        "relevant": true,
+        "targetType": "NEWS_ARTICLE",
+        "exclusive": true,
+        "duplicate": false
+      },
+      "actual": {
+        "discovered": true,
+        "relevant": true,
+        "targetType": "NEWS_ARTICLE",
+        "exclusive": true,
+        "summary": "张智霖接受独家专访。",
+        "summaryAssessment": {
+          "faithful": true,
+          "concise": true,
+          "simplifiedChinese": true,
+          "noFabrication": true
+        },
+        "duplicate": false
+      },
+      "assets": [
+        {
+          "id": "asset-001-a",
+          "status": "EVALUATED",
+          "expectedRelevant": true,
+          "actualRelevant": true
+        },
+        {
+          "id": "asset-001-b",
+          "status": "EVALUATED",
+          "expectedRelevant": false,
+          "actualRelevant": false
+        }
+      ]
+    },
+    {
+      "id": "record-002",
+      "status": "EVALUATED",
+      "expected": {
+        "discovered": true,
+        "relevant": true,
+        "targetType": "INTERVIEW",
+        "exclusive": true,
+        "duplicate": true
+      },
+      "actual": {
+        "discovered": true,
+        "relevant": true,
+        "targetType": "NEWS_ARTICLE",
+        "exclusive": false,
+        "summary": "   ",
+        "duplicate": true
+      },
+      "assets": [
+        {
+          "id": "asset-002-a",
+          "status": "EVALUATED",
+          "expectedRelevant": true,
+          "actualRelevant": false
+        },
+        {
+          "id": "asset-002-b",
+          "status": "SKIPPED",
+          "reason": "UNSUPPORTED_MEDIA",
+          "expectedRelevant": true
+        }
+      ]
+    },
+    {
+      "id": "record-003",
+      "status": "EVALUATED",
+      "expected": {
+        "discovered": true,
+        "relevant": false,
+        "exclusive": false,
+        "duplicate": false
+      },
+      "actual": {
+        "discovered": true,
+        "relevant": false,
+        "exclusive": true,
+        "duplicate": true
+      },
+      "assets": [
+        {
+          "id": "asset-003-a",
+          "status": "EVALUATED",
+          "expectedRelevant": false,
+          "actualRelevant": false
+        }
+      ]
+    },
+    {
+      "id": "record-004",
+      "status": "SKIPPED",
+      "reason": "ACCESS_RESTRICTED",
+      "expected": {
+        "discovered": true,
+        "relevant": true,
+        "targetType": "NEWS_ARTICLE",
+        "exclusive": false,
+        "duplicate": false
+      },
+      "actual": {
+        "discovered": false
+      },
+      "assets": []
+    },
+    {
+      "id": "record-005",
+      "status": "EVALUATED",
+      "expected": {
+        "discovered": false,
+        "relevant": true,
+        "targetType": "SOCIAL_POST",
+        "exclusive": false,
+        "duplicate": true
+      },
+      "actual": {
+        "discovered": true,
+        "relevant": false,
+        "targetType": "SOCIAL_POST",
+        "exclusive": false,
+        "summary": "官方账号发布活动照片。",
+        "summaryAssessment": {
+          "faithful": true,
+          "concise": false,
+          "simplifiedChinese": true,
+          "noFabrication": false
+        },
+        "duplicate": false
+      },
+      "assets": [
+        {
+          "id": "asset-005-a",
+          "status": "FAILED",
+          "reason": "ASSET_UNREADABLE",
+          "expectedRelevant": true
+        }
+      ]
+    },
+    {
+      "id": "record-006",
+      "status": "FAILED",
+      "reason": "PARSE_ERROR",
+      "expected": {
+        "discovered": true,
+        "relevant": true,
+        "targetType": "NEWS_ARTICLE",
+        "exclusive": false,
+        "duplicate": false
+      },
+      "actual": {
+        "discovered": false
+      },
+      "assets": []
+    }
+  ]
+}

@@ -26,6 +26,7 @@ Windows 本地资讯采编 Worker 骨架。运行时要求 Node.js 24，默认�
 - SQLite 在线运维：使用 Node.js `node:sqlite` 原生 `backup()` 写入 `.partial`，通过 `integrity_check`、`foreign_key_check`、`user_version` 后原子重命名，并生成 SHA-256 manifest。
 - 本机健康监控包含各队列最老待处理任务年龄、数据库磁盘剩余空间和维护状态；`/health` 不返回数据库或备份目录的本地路径。
 - 每次 RSS/Atom 抓取尝试都会经现有 `outbox` 提交 run-only ingestion v1 运行记录；成功、访问受限和失败分别记录，且不具备发布能力。
+- P7.8 离线回溯评估 CLI：只读取本地规范化 JSON，不加载运行配置、不打开 SQLite、不调用 Ollama、不访问 Agent API 或网络，输出可机器读取的聚合 JSON。
 
 RSS/Atom 来源只从 `config.json` 或 SQLite `source_state.metadata_json` 读取，代码不包含媒体名称、账号或 Feed 地址。配置示例默认禁用占位来源，管理员验证真实来源后才能启用。
 
@@ -39,6 +40,7 @@ src/
   database.ts       SQLite 连接、WAL 和迁移
   dedupe.ts         URL/哈希去重
   feed-parser.ts     零依赖 RSS 2.0 / Atom 常见字段解析
+  evaluation.ts      P7.8 离线数据校验、指标计算和脱敏报告
   maintenance.ts     SQLite 检查、在线备份、校验和保留策略
   metrics.ts        健康、积压和 GPU 指标
   ollama.ts         串行 Ollama Provider
@@ -128,8 +130,74 @@ node src/index.ts backup
 node src/index.ts verify-backup
 node src/index.ts cleanup-plan
 node src/index.ts cleanup-apply
+node src/index.ts evaluate test/fixtures/evaluation-synthetic.json
 node --test --test-concurrency=1 test/*.test.ts
 ```
+
+### P7.8 离线回溯评估
+
+输入协议版本为 `p7.8-evaluation-v1`。数据集根对象只允许 `schemaVersion`、`datasetId` 和 `records`；每条记录只保存 benchmark 标签、聚合所需的摘要输出、素材标签和安全原因码，不接受正文、URL 或文件路径字段。仓库中的 `test/fixtures/evaluation-synthetic.json` 仅用于自动测试，后续最近一周真实资讯数据集不得提交到仓库。
+
+最小输入示例：
+
+```json
+{
+  "schemaVersion": "p7.8-evaluation-v1",
+  "datasetId": "local-week-001",
+  "records": [
+    {
+      "id": "record-001",
+      "status": "EVALUATED",
+      "expected": {
+        "discovered": true,
+        "relevant": true,
+        "targetType": "NEWS_ARTICLE",
+        "exclusive": false,
+        "duplicate": false
+      },
+      "actual": {
+        "discovered": true,
+        "relevant": true,
+        "targetType": "NEWS_ARTICLE",
+        "exclusive": false,
+        "summary": "用于评估的模型摘要。",
+        "summaryAssessment": {
+          "faithful": true,
+          "concise": true,
+          "simplifiedChinese": true,
+          "noFabrication": true
+        },
+        "duplicate": false
+      },
+      "assets": [
+        {
+          "id": "asset-001",
+          "status": "EVALUATED",
+          "expectedRelevant": true,
+          "actualRelevant": true
+        }
+      ]
+    }
+  ]
+}
+```
+
+`status` 仅允许 `EVALUATED`、`FAILED`、`SKIPPED`。失败或跳过项必须提供大写下划线原因码，例如 `ACCESS_RESTRICTED`；原因码会按记录和素材分别聚合。目标类型仅允许 `NEWS_ARTICLE`、`SOCIAL_POST`、`INTERVIEW`。
+
+报告协议版本为 `p7.8-evaluation-report-v1`，包含：
+
+- 有成对 `expected.discovered` / `actual.discovered` 标记时的采集覆盖率；
+- 相关性和目标分类准确率；
+- 独家识别 precision、recall、F1；
+- 摘要存在率以及字符长度 min、max、mean、median、p95；
+- 不含原文的摘要质量标签聚合：忠实、简洁、简体中文、无编造四个维度分别输出 `evaluated`、`pass`、`rate`，并输出四项同时通过的 overall pass rate；
+- 素材相关性分类准确率；
+- 重复检测命中、误报、漏报、命中率和误报率；
+- 记录及素材的失败、跳过数量与原因码计数。
+
+输入文件上限为 5 MiB、记录上限为 10000 条、每条记录素材上限为 100 个、摘要上限为 5000 个 Unicode 字符。CLI 只向 stdout 输出成功报告，失败时向 stderr 输出脱敏错误 JSON；两者都不包含正文或本地输入路径。
+
+`actual.summaryAssessment` 是人工或离线规则给出的 benchmark 标签，不是模型自评。该对象可省略；一旦提供，四个布尔字段必须完整且 `actual.summary` 必须非空。只有 `EVALUATED` 记录进入质量分母，`FAILED` 和 `SKIPPED` 即使带有部分结果也不会计入。
 
 ### SQLite 运维命令
 
