@@ -108,6 +108,123 @@ enum AudioTag {
   OTHER
 }
 
+enum IngestionSourceMethod {
+  API
+  RSS
+  ATOM
+  WEBHOOK
+  WEB_PAGE
+  SEARCH
+  MANUAL_IMPORT
+}
+
+enum IngestionSourceStatus {
+  UNVERIFIED
+  VERIFIED
+  ACCESS_RESTRICTED
+  DISABLED
+}
+
+enum IngestionDraftStatus {
+  PENDING
+  IN_REVIEW
+  APPROVED
+  PUBLISHING
+  PUBLISHED
+  REJECTED
+  NEEDS_REVISION
+  PUBLISH_FAILED
+}
+
+enum IngestionPublicationStatus {
+  PENDING
+  PUBLISHING
+  PUBLISHED
+  FAILED
+}
+
+enum IngestionTargetType {
+  NEWS_ARTICLE
+  SOCIAL_POST
+  INTERVIEW
+}
+
+enum IngestionPriority {
+  S
+  A
+  B
+  C
+}
+
+enum IngestionAssetType {
+  IMAGE
+  VIDEO
+  AUDIO
+  EMBED
+  FILE
+}
+
+enum IngestionAssetStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PROMOTING
+  PROMOTED
+  PROMOTION_FAILED
+}
+
+enum IngestionAssetAuthorization {
+  UNKNOWN
+  ALLOWED
+  EMBED_ONLY
+  REFERENCE_ONLY
+  PROHIBITED
+}
+
+enum IngestionRunStatus {
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+  ACCESS_RESTRICTED
+}
+
+enum IngestionActorType {
+  ADMIN
+  AGENT
+  SYSTEM
+}
+
+enum IngestionAuditAction {
+  INGESTED
+  AI_PROCESSED
+  EDITED
+  REVIEW_STARTED
+  APPROVED
+  REJECTED
+  REVISION_REQUESTED
+  PUBLISH_STARTED
+  PUBLISHED
+  PUBLISH_FAILED
+  PUBLISH_RETRIED
+  ASSET_REVIEWED
+  ASSET_PROMOTED
+}
+
+enum AgentCredentialStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+enum AgentRequestStatus {
+  RECEIVED
+  ACCEPTED
+  DUPLICATE
+  REJECTED
+  FAILED
+}
+
 // ─────────────────────────────────────────────
 // 模型定义 (21 张表)
 // ─────────────────────────────────────────────
@@ -160,23 +277,23 @@ model Tag {
 
 /// 4.3 统一媒体资源
 model Media {
-  id           String    @id @default(cuid())
+  id           String         @id @default(cuid())
   type         MediaType
   url          String
-  thumbnailUrl String?   @map("thumbnail_url")
+  thumbnailUrl String?        @map("thumbnail_url")
   filename     String?
-  mimeType     String?   @map("mime_type")
+  mimeType     String?        @map("mime_type")
   size         Int?
   width        Int?
   height       Int?
   duration     Float?
   alt          String?
   caption      String?
-  category    MediaCategory?  @map("category")
-  mediaTag    String?         @map("media_tag")
-  searchNote  String?         @map("search_note")
-  uploadedBy  String?         @map("uploaded_by")
-  createdAt    DateTime  @default(now()) @map("created_at")
+  category     MediaCategory? @map("category")
+  mediaTag     String?        @map("media_tag")
+  searchNote   String?        @map("search_note")
+  uploadedBy   String?        @map("uploaded_by")
+  createdAt    DateTime       @default(now()) @map("created_at")
 
   // 直接 FK 反向关系 (不产生数据库列)
   posterOfProductions   Production[]       @relation("ProductionPoster")
@@ -190,18 +307,19 @@ model Media {
   performanceMediaFiles PerformanceMedia[] @relation("PerformanceMediaFile")
 
   // 多对多反向关系
-  interviewGalleries  Interview[]   @relation("InterviewGallery")
-  productionGalleries   Production[]  @relation("ProductionGallery")
-  performanceGalleries  Performance[] @relation("PerformanceGallery")
-  socialPosts         SocialPost[]  @relation("SocialPostMedia")
-  fanShots            FanShot[]     @relation("FanShotMedia")
-  endorsements        Endorsement[] @relation("EndorsementMedia")
-  sightings           Sighting[]    @relation("SightingMedia")
-  guestbooks          Guestbook[]   @relation("GuestbookImages")
-  comments            Comment[]     @relation("CommentImage")
-  magazineScans       Magazine[]    @relation("MagazineScans")
-  livestreamMedia      Livestream[]  @relation("LivestreamMedia")
-  newsArticles        NewsArticle[] @relation("NewsArticleMedia")
+  interviewGalleries     Interview[]     @relation("InterviewGallery")
+  productionGalleries    Production[]    @relation("ProductionGallery")
+  performanceGalleries   Performance[]   @relation("PerformanceGallery")
+  socialPosts            SocialPost[]    @relation("SocialPostMedia")
+  fanShots               FanShot[]       @relation("FanShotMedia")
+  endorsements           Endorsement[]   @relation("EndorsementMedia")
+  sightings              Sighting[]      @relation("SightingMedia")
+  guestbooks             Guestbook[]     @relation("GuestbookImages")
+  comments               Comment[]       @relation("CommentImage")
+  magazineScans          Magazine[]      @relation("MagazineScans")
+  livestreamMedia        Livestream[]    @relation("LivestreamMedia")
+  newsArticles           NewsArticle[]   @relation("NewsArticleMedia")
+  promotedIngestionAsset IngestionAsset? @relation("IngestionPromotedMedia")
 
   // 相册集关联
   collections      MediaCollection[] @relation("CollectionMedia")
@@ -230,15 +348,15 @@ model ContentRelation {
 
 /// 4.5 影视综作品
 model Production {
-  id       String         @id @default(cuid())
-  type     ProductionType
-  slug     String         @unique
-  title    String
-  titleEn  String?        @map("title_en")
+  id          String         @id @default(cuid())
+  type        ProductionType
+  slug        String         @unique
+  title       String
+  titleEn     String?        @map("title_en")
   year        Int
-  releaseDate DateTime? @map("release_date")
+  releaseDate DateTime?      @map("release_date")
   role        String?
-  synopsis String?
+  synopsis    String?
 
   // 海报 (直接 FK)
   posterId String? @map("poster_id")
@@ -362,8 +480,8 @@ model FanShot {
 
 /// 4.9 广告代言
 model Endorsement {
-  id          String  @id @default(cuid())
-  slug        String  @unique
+  id          String    @id @default(cuid())
+  slug        String    @unique
   brand       String
   role        String?
   category    String?
@@ -373,8 +491,8 @@ model Endorsement {
   startDate   DateTime? @map("start_date")
 
   // 封面图 (直接FK)
-  coverImage   Media?   @relation("EndorsementCover", fields: [coverImageId], references: [id])
-  coverImageId String?  @map("cover_image_id")
+  coverImage   Media?  @relation("EndorsementCover", fields: [coverImageId], references: [id])
+  coverImageId String? @map("cover_image_id")
 
   // 素材 (多对多)
   media Media[] @relation("EndorsementMedia")
@@ -406,18 +524,18 @@ model Interview {
   originalMediaId String? @map("original_media_id")
   originalMedia   Media?  @relation("InterviewOriginalMedia", fields: [originalMediaId], references: [id])
 
-  embedUrl    String?  @map("embed_url")
+  embedUrl String? @map("embed_url")
 
   transcriptCantonese Json?           @map("transcript_cantonese")
   transcriptMandarin  Json?           @map("transcript_mandarin")
   proofreadStatus     ProofreadStatus @default(PENDING) @map("proofread_status")
 
   // 封面图 (直接FK)
-  coverImageId String?  @map("cover_image_id")
-  coverImage   Media?   @relation("InterviewCover", fields: [coverImageId], references: [id])
+  coverImageId String? @map("cover_image_id")
+  coverImage   Media?  @relation("InterviewCover", fields: [coverImageId], references: [id])
 
   // 图片集 (多对多)
-  gallery     Media[]  @relation("InterviewGallery")
+  gallery Media[] @relation("InterviewGallery")
 
   // 标签 (多对多)
   tags Tag[]
@@ -426,28 +544,30 @@ model Interview {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  ingestionPublication IngestionPublication? @relation("IngestionPublishedInterview")
+
   @@index([date(sort: Desc)])
   @@map("interviews")
 }
 
 /// 4.10b 直播
 model Livestream {
-  id            String    @id @default(cuid())
-  slug          String    @unique
-  title         String
-  platform      String
-  date          DateTime
-  summary       String?
-  originalUrl   String?   @map("original_url")
-  replayUrl     String?   @map("replay_url")
-  duration      Int?
-  coverImageId  String?   @map("cover_image_id")
-  coverImage    Media?    @relation("LivestreamCover", fields: [coverImageId], references: [id])
-  media         Media[]   @relation("LivestreamMedia")
-  tags          Tag[]
-  isVisible     Boolean   @default(true)  @map("is_visible")
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @updatedAt      @map("updated_at")
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  title        String
+  platform     String
+  date         DateTime
+  summary      String?
+  originalUrl  String?  @map("original_url")
+  replayUrl    String?  @map("replay_url")
+  duration     Int?
+  coverImageId String?  @map("cover_image_id")
+  coverImage   Media?   @relation("LivestreamCover", fields: [coverImageId], references: [id])
+  media        Media[]  @relation("LivestreamMedia")
+  tags         Tag[]
+  isVisible    Boolean  @default(true) @map("is_visible")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@index([date(sort: Desc)])
   @@map("livestreams")
@@ -455,8 +575,8 @@ model Livestream {
 
 /// 4.11 专辑
 model Album {
-  id          String  @id @default(cuid())
-  slug        String  @unique
+  id          String    @id @default(cuid())
+  slug        String    @unique
   title       String
   releaseYear Int       @map("release_year")
   releaseDate DateTime? @map("release_date")
@@ -533,6 +653,8 @@ model SocialPost {
   createdAt    DateTime     @default(now()) @map("created_at")
   updatedAt    DateTime     @updatedAt @map("updated_at")
 
+  ingestionPublication IngestionPublication? @relation("IngestionPublishedSocialPost")
+
   @@unique([platform, originalId])
   @@index([platform])
   @@index([isVisible])
@@ -559,8 +681,10 @@ model NewsArticle {
   tags Tag[]
 
   isVisible Boolean  @default(true) @map("is_visible")
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  ingestionPublication IngestionPublication? @relation("IngestionPublishedNewsArticle")
 
   @@index([isVisible])
   @@index([publishedAt(sort: Desc)])
@@ -590,8 +714,8 @@ model Sighting {
   tags Tag[]
 
   isVisible Boolean  @default(true) @map("is_visible")
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([status])
   @@index([isVisible])
@@ -625,8 +749,8 @@ model Guestbook {
   tab GuestbookTab
 
   nickname String
-  userId   String?   @map("user_id")
-  user     User?     @relation(fields: [userId], references: [id])
+  userId   String? @map("user_id")
+  user     User?   @relation(fields: [userId], references: [id])
   content  String
   images   Media[] @relation("GuestbookImages")
 
@@ -636,8 +760,8 @@ model Guestbook {
   likesCount Int              @default(0) @map("likes_count")
   status     ModerationStatus @default(PENDING)
 
-  isFeatured      Boolean  @default(false) @map("is_featured")
-  imageCropData   Json?    @map("image_crop_data")
+  isFeatured        Boolean @default(false) @map("is_featured")
+  imageCropData     Json?   @map("image_crop_data")
   imageAsBackground Boolean @default(false) @map("image_as_background")
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -670,32 +794,39 @@ model Comment {
 
 /// 用户
 model User {
-  id                    String     @id @default(cuid())
-  username              String     @unique
-  password              String
-  displayName           String?    @map("display_name")
-  avatar                String?
-  isActive              Boolean    @default(true)  @map("is_active")
-  role                  UserRole   @default(USER)
-  authVersion           Int        @default(0) @map("auth_version")
+  id          String   @id @default(cuid())
+  username    String   @unique
+  password    String
+  displayName String?  @map("display_name")
+  avatar      String?
+  isActive    Boolean  @default(true) @map("is_active")
+  role        UserRole @default(USER)
+  authVersion Int      @default(0) @map("auth_version")
 
   // 互动统计（冗余计数，写入时维护）
-  postsCount            Int        @default(0) @map("posts_count")
-  receivedLikesCount    Int        @default(0) @map("received_likes_count")
-  receivedCommentsCount Int        @default(0) @map("received_comments_count")
-  givenLikesCount       Int        @default(0) @map("given_likes_count")
-  givenCommentsCount    Int        @default(0) @map("given_comments_count")
+  postsCount            Int @default(0) @map("posts_count")
+  receivedLikesCount    Int @default(0) @map("received_likes_count")
+  receivedCommentsCount Int @default(0) @map("received_comments_count")
+  givenLikesCount       Int @default(0) @map("given_likes_count")
+  givenCommentsCount    Int @default(0) @map("given_comments_count")
 
   // 激励积分
-  starlight             Int        @default(0)
+  starlight Int @default(0)
 
   // 关系
-  guestbooks            Guestbook[]
-  comments              Comment[]
-  likes                 Like[]     @relation("UserLikes")
+  guestbooks              Guestbook[]
+  comments                Comment[]
+  likes                   Like[]                   @relation("UserLikes")
+  reviewedIngestionDrafts IngestionDraft[]         @relation("IngestionDraftReviewer")
+  reviewedIngestionAssets IngestionAsset[]         @relation("IngestionAssetReviewer")
+  ingestionAudits         IngestionAudit[]         @relation("IngestionAuditUser")
+  ingestionRevisions      IngestionDraftRevision[] @relation("IngestionRevisionUser")
+  createdAgentCredentials AgentCredential[]        @relation("AgentCredentialCreator")
+  revokedAgentCredentials AgentCredential[]        @relation("AgentCredentialRevoker")
+  ingestionPublications   IngestionPublication[]   @relation("IngestionPublicationAdmin")
 
-  createdAt             DateTime   @default(now()) @map("created_at")
-  updatedAt             DateTime   @updatedAt      @map("updated_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("users")
 }
@@ -745,18 +876,379 @@ model Admin {
 
 /// 登录和注册接口的持久化限流记录，仅保存哈希后的访问键
 model AuthRateLimit {
-  id             String    @id
-  scope          String
-  attempts       Int       @default(0)
-  windowStartedAt DateTime @map("window_started_at")
-  blockedUntil   DateTime? @map("blocked_until")
-  expiresAt      DateTime  @map("expires_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  id              String    @id
+  scope           String
+  attempts        Int       @default(0)
+  windowStartedAt DateTime  @map("window_started_at")
+  blockedUntil    DateTime? @map("blocked_until")
+  expiresAt       DateTime  @map("expires_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
 
   @@index([scope])
   @@index([expiresAt])
   @@map("auth_rate_limits")
+}
+
+/// P7 AI 资讯采集来源配置。平台保留为字符串，避免把渠道库硬编码为枚举。
+model IngestionSource {
+  id                   String                @id @default(cuid())
+  key                  String                @unique
+  name                 String
+  platform             String
+  sourceUrl            String?               @map("source_url")
+  normalizedSourceUrl  String?               @unique @map("normalized_source_url")
+  feedUrl              String?               @map("feed_url")
+  method               IngestionSourceMethod
+  status               IngestionSourceStatus @default(UNVERIFIED)
+  priority             IngestionPriority     @default(B)
+  keywords             String[]              @default([])
+  timezone             String                @default("Asia/Hong_Kong")
+  checkIntervalMinutes Int                   @default(15) @map("check_interval_minutes")
+  isEnabled            Boolean               @default(true) @map("is_enabled")
+  nextCheckAt          DateTime?             @map("next_check_at") @db.Timestamptz(3)
+  lastSuccessAt        DateTime?             @map("last_success_at") @db.Timestamptz(3)
+  lastFailureAt        DateTime?             @map("last_failure_at") @db.Timestamptz(3)
+  consecutiveFailures  Int                   @default(0) @map("consecutive_failures")
+  lastErrorCode        String?               @map("last_error_code")
+  lastErrorMessage     String?               @map("last_error_message")
+  cursor               Json?
+  config               Json?
+  verifiedAt           DateTime?             @map("verified_at") @db.Timestamptz(3)
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  drafts IngestionDraft[]
+  runs   IngestionRun[]
+  audits IngestionAudit[]
+
+  @@index([isEnabled, nextCheckAt])
+  @@index([status, priority])
+  @@index([platform])
+  @@map("ingestion_sources")
+}
+
+/// 本地 Worker 等机器调用方的可撤销凭证。仅保存密钥哈希。
+model AgentCredential {
+  id                   String                @id @default(cuid())
+  keyId                String                @unique @map("key_id")
+  name                 String
+  secretCiphertext     String                @map("secret_ciphertext")
+  secretFingerprint    String                @map("secret_fingerprint")
+  encryptionKeyVersion Int                   @default(1) @map("encryption_key_version")
+  scopes               String[]              @default([])
+  status               AgentCredentialStatus @default(ACTIVE)
+  rateLimitPerMinute   Int                   @default(30) @map("rate_limit_per_minute")
+  expiresAt            DateTime?             @map("expires_at") @db.Timestamptz(3)
+  lastUsedAt           DateTime?             @map("last_used_at") @db.Timestamptz(3)
+  createdById          String?               @map("created_by_id")
+  revokedById          String?               @map("revoked_by_id")
+  revokedAt            DateTime?             @map("revoked_at") @db.Timestamptz(3)
+  revokeReason         String?               @map("revoke_reason")
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy User?                    @relation("AgentCredentialCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  revokedBy User?                    @relation("AgentCredentialRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  requests  AgentRequest[]
+  runs      IngestionRun[]
+  audits    IngestionAudit[]
+  revisions IngestionDraftRevision[]
+
+  @@index([status, expiresAt])
+  @@map("agent_credentials")
+}
+
+/// Agent API 防重放和幂等请求记录。
+model AgentRequest {
+  id                String             @id @default(cuid())
+  credentialId      String             @map("credential_id")
+  idempotencyKey    String             @map("idempotency_key")
+  nonce             String
+  schemaVersion     String             @map("schema_version")
+  method            String
+  path              String
+  requestTimestamp  DateTime           @map("request_timestamp") @db.Timestamptz(3)
+  bodyHash          String             @map("body_hash")
+  signatureVersion  String             @map("signature_version")
+  status            AgentRequestStatus @default(RECEIVED)
+  responseStatus    Int?               @map("response_status")
+  errorCode         String?            @map("error_code")
+  remoteAddressHash String?            @map("remote_address_hash")
+  receivedAt        DateTime           @default(now()) @map("received_at") @db.Timestamptz(3)
+  completedAt       DateTime?          @map("completed_at") @db.Timestamptz(3)
+  expiresAt         DateTime           @map("expires_at") @db.Timestamptz(3)
+
+  credential AgentCredential  @relation(fields: [credentialId], references: [id], onDelete: Restrict)
+  drafts     IngestionDraft[]
+
+  @@unique([credentialId, idempotencyKey])
+  @@unique([credentialId, nonce])
+  @@index([status, receivedAt(sort: Desc)])
+  @@index([expiresAt])
+  @@map("agent_requests")
+}
+
+/// 单次渠道采集或导入运行记录。
+model IngestionRun {
+  id                String             @id @default(cuid())
+  sourceId          String?            @map("source_id")
+  agentCredentialId String?            @map("agent_credential_id")
+  externalRunId     String?            @map("external_run_id")
+  status            IngestionRunStatus @default(RUNNING)
+  startedAt         DateTime           @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt        DateTime?          @map("finished_at") @db.Timestamptz(3)
+  durationMs        Int?               @map("duration_ms")
+  fetchedCount      Int                @default(0) @map("fetched_count")
+  createdCount      Int                @default(0) @map("created_count")
+  duplicateCount    Int                @default(0) @map("duplicate_count")
+  failedCount       Int                @default(0) @map("failed_count")
+  restrictedCount   Int                @default(0) @map("restricted_count")
+  cursorBefore      Json?              @map("cursor_before")
+  cursorAfter       Json?              @map("cursor_after")
+  metrics           Json?
+  errorCode         String?            @map("error_code")
+  errorMessage      String?            @map("error_message")
+  retryOfId         String?            @map("retry_of_id")
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  source          IngestionSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  agentCredential AgentCredential? @relation(fields: [agentCredentialId], references: [id], onDelete: SetNull)
+  retryOf         IngestionRun?    @relation("IngestionRunRetry", fields: [retryOfId], references: [id], onDelete: SetNull)
+  retries         IngestionRun[]   @relation("IngestionRunRetry")
+  drafts          IngestionDraft[]
+  audits          IngestionAudit[]
+
+  @@unique([agentCredentialId, externalRunId])
+  @@index([sourceId, startedAt(sort: Desc)])
+  @@index([status, startedAt(sort: Desc)])
+  @@index([retryOfId])
+  @@map("ingestion_runs")
+}
+
+/// 与正式内容隔离的持久化审核草稿。
+model IngestionDraft {
+  id                  String    @id @default(cuid())
+  sourceId            String?   @map("source_id")
+  runId               String?   @map("run_id")
+  agentRequestId      String?   @map("agent_request_id")
+  idempotencyKey      String    @unique @map("idempotency_key")
+  externalContentId   String?   @map("external_content_id")
+  originalUrl         String?   @map("original_url")
+  normalizedUrl       String?   @unique @map("normalized_url")
+  originalTitle       String    @map("original_title")
+  originalContent     String?   @map("original_content")
+  originalLanguage    String?   @map("original_language")
+  originalSourceName  String    @map("original_source_name")
+  originalPlatform    String    @map("original_platform")
+  originalPublishedAt DateTime? @map("original_published_at") @db.Timestamptz(3)
+  collectedAt         DateTime  @default(now()) @map("collected_at") @db.Timestamptz(3)
+  rawPayload          Json?     @map("raw_payload")
+  contentHash         String?   @map("content_hash")
+  titleHash           String?   @map("title_hash")
+  duplicateOfId       String?   @map("duplicate_of_id")
+  duplicateScore      Float?    @map("duplicate_score")
+  duplicateReason     String?   @map("duplicate_reason")
+
+  aiTitle          String?              @map("ai_title")
+  aiSummary        String?              @map("ai_summary")
+  aiContent        String?              @map("ai_content")
+  aiTargetType     IngestionTargetType? @map("ai_target_type")
+  aiCategory       String?              @map("ai_category")
+  aiTags           String[]             @default([]) @map("ai_tags")
+  aiRelatedContent Json?                @map("ai_related_content")
+  aiPriority       IngestionPriority?   @map("ai_priority")
+  aiIsExclusive    Boolean?             @map("ai_is_exclusive")
+  aiUncertainties  Json?                @map("ai_uncertainties")
+  aiModel          String?              @map("ai_model")
+  aiSchemaVersion  String?              @map("ai_schema_version")
+  aiProcessedAt    DateTime?            @map("ai_processed_at") @db.Timestamptz(3)
+  aiVersion        Int                  @default(0) @map("ai_version")
+
+  editorTitle          String?   @map("editor_title")
+  editorSummary        String?   @map("editor_summary")
+  editorContent        String?   @map("editor_content")
+  editorSourceName     String?   @map("editor_source_name")
+  editorOriginalUrl    String?   @map("editor_original_url")
+  editorPublishedAt    DateTime? @map("editor_published_at") @db.Timestamptz(3)
+  editorCategory       String?   @map("editor_category")
+  editorTags           String[]  @default([]) @map("editor_tags")
+  editorRelatedContent Json?     @map("editor_related_content")
+  includeInTimeline    Boolean   @default(false) @map("include_in_timeline")
+  manualOverrides      String[]  @default([]) @map("manual_overrides")
+  editorVersion        Int       @default(0) @map("editor_version")
+
+  targetType      IngestionTargetType? @map("target_type")
+  priority        IngestionPriority    @default(B)
+  status          IngestionDraftStatus @default(PENDING)
+  version         Int                  @default(1)
+  reviewerId      String?              @map("reviewer_id")
+  reviewStartedAt DateTime?            @map("review_started_at") @db.Timestamptz(3)
+  reviewedAt      DateTime?            @map("reviewed_at") @db.Timestamptz(3)
+  approvedAt      DateTime?            @map("approved_at") @db.Timestamptz(3)
+  rejectedAt      DateTime?            @map("rejected_at") @db.Timestamptz(3)
+  rejectionReason String?              @map("rejection_reason")
+  revisionReason  String?              @map("revision_reason")
+
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  source       IngestionSource?         @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  run          IngestionRun?            @relation(fields: [runId], references: [id], onDelete: SetNull)
+  agentRequest AgentRequest?            @relation(fields: [agentRequestId], references: [id], onDelete: SetNull)
+  duplicateOf  IngestionDraft?          @relation("IngestionDraftDuplicate", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates   IngestionDraft[]         @relation("IngestionDraftDuplicate")
+  reviewer     User?                    @relation("IngestionDraftReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  publication  IngestionPublication?
+  assets       IngestionAsset[]
+  audits       IngestionAudit[]
+  revisions    IngestionDraftRevision[]
+
+  @@unique([sourceId, externalContentId])
+  @@index([status, priority, collectedAt(sort: Desc)])
+  @@index([sourceId, status, collectedAt(sort: Desc)])
+  @@index([targetType, status])
+  @@index([originalPublishedAt(sort: Desc)])
+  @@index([duplicateOfId])
+  @@index([contentHash])
+  @@index([reviewerId, status])
+  @@map("ingestion_drafts")
+}
+
+/// 幂等发布记录。草稿与正式内容一对一，失败重试更新本记录而不新建正式内容。
+model IngestionPublication {
+  id               String                     @id @default(cuid())
+  draftId          String                     @unique @map("draft_id")
+  publicationKey   String                     @unique @map("publication_key")
+  targetType       IngestionTargetType        @map("target_type")
+  status           IngestionPublicationStatus @default(PENDING)
+  attemptCount     Int                        @default(0) @map("attempt_count")
+  requestedById    String                     @map("requested_by_id")
+  newsArticleId    String?                    @unique @map("news_article_id")
+  socialPostId     String?                    @unique @map("social_post_id")
+  interviewId      String?                    @unique @map("interview_id")
+  startedAt        DateTime?                  @map("started_at") @db.Timestamptz(3)
+  completedAt      DateTime?                  @map("completed_at") @db.Timestamptz(3)
+  lastErrorCode    String?                    @map("last_error_code")
+  lastErrorMessage String?                    @map("last_error_message")
+  lastFailedAt     DateTime?                  @map("last_failed_at") @db.Timestamptz(3)
+  createdAt        DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  draft       IngestionDraft @relation(fields: [draftId], references: [id], onDelete: Restrict)
+  requestedBy User           @relation("IngestionPublicationAdmin", fields: [requestedById], references: [id], onDelete: Restrict)
+  newsArticle NewsArticle?   @relation("IngestionPublishedNewsArticle", fields: [newsArticleId], references: [id], onDelete: Restrict)
+  socialPost  SocialPost?    @relation("IngestionPublishedSocialPost", fields: [socialPostId], references: [id], onDelete: Restrict)
+  interview   Interview?     @relation("IngestionPublishedInterview", fields: [interviewId], references: [id], onDelete: Restrict)
+
+  @@index([status, updatedAt(sort: Desc)])
+  @@index([requestedById, createdAt(sort: Desc)])
+  @@map("ingestion_publications")
+}
+
+/// 候选素材在审核通过前不创建正式 Media。
+model IngestionAsset {
+  id                String                      @id @default(cuid())
+  draftId           String                      @map("draft_id")
+  type              IngestionAssetType
+  originalUrl       String                      @map("original_url")
+  normalizedUrl     String?                     @map("normalized_url")
+  localObjectKey    String?                     @map("local_object_key")
+  fileHash          String?                     @map("file_hash")
+  perceptualHash    String?                     @map("perceptual_hash")
+  mimeType          String?                     @map("mime_type")
+  fileSize          Int?                        @map("file_size")
+  width             Int?
+  height            Int?
+  duration          Float?
+  sourceName        String?                     @map("source_name")
+  author            String?
+  copyrightNotice   String?                     @map("copyright_notice")
+  authorization     IngestionAssetAuthorization @default(UNKNOWN)
+  authorizationNote String?                     @map("authorization_note")
+  aiCategory        String?                     @map("ai_category")
+  aiIsRelevant      Boolean?                    @map("ai_is_relevant")
+  aiConfidence      Float?                      @map("ai_confidence")
+  aiNotes           String?                     @map("ai_notes")
+  status            IngestionAssetStatus        @default(PENDING)
+  reviewedById      String?                     @map("reviewed_by_id")
+  reviewedAt        DateTime?                   @map("reviewed_at") @db.Timestamptz(3)
+  rejectionReason   String?                     @map("rejection_reason")
+  isCover           Boolean                     @default(false) @map("is_cover")
+  sortOrder         Int                         @default(0) @map("sort_order")
+  caption           String?
+  promotedMediaId   String?                     @unique @map("promoted_media_id")
+  promotionError    String?                     @map("promotion_error")
+  createdAt         DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  draft         IngestionDraft   @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  reviewedBy    User?            @relation("IngestionAssetReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  promotedMedia Media?           @relation("IngestionPromotedMedia", fields: [promotedMediaId], references: [id], onDelete: Restrict)
+  audits        IngestionAudit[]
+
+  @@unique([draftId, normalizedUrl])
+  @@unique([draftId, fileHash])
+  @@index([draftId, status, sortOrder])
+  @@index([fileHash])
+  @@index([perceptualHash])
+  @@index([authorization, status])
+  @@map("ingestion_assets")
+}
+
+/// 草稿每次持久化修改的完整快照，用于版本回溯。
+model IngestionDraftRevision {
+  id                String             @id @default(cuid())
+  draftId           String             @map("draft_id")
+  version           Int
+  actorType         IngestionActorType @map("actor_type")
+  actorUserId       String?            @map("actor_user_id")
+  agentCredentialId String?            @map("agent_credential_id")
+  reason            String?
+  snapshot          Json
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  draft           IngestionDraft   @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  actorUser       User?            @relation("IngestionRevisionUser", fields: [actorUserId], references: [id], onDelete: SetNull)
+  agentCredential AgentCredential? @relation(fields: [agentCredentialId], references: [id], onDelete: SetNull)
+
+  @@unique([draftId, version])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@map("ingestion_draft_revisions")
+}
+
+/// 采集、审核和发布关键动作的不可变审计记录。
+model IngestionAudit {
+  id                String                @id @default(cuid())
+  draftId           String?               @map("draft_id")
+  assetId           String?               @map("asset_id")
+  sourceId          String?               @map("source_id")
+  runId             String?               @map("run_id")
+  actorType         IngestionActorType    @map("actor_type")
+  actorUserId       String?               @map("actor_user_id")
+  agentCredentialId String?               @map("agent_credential_id")
+  action            IngestionAuditAction
+  fromStatus        IngestionDraftStatus? @map("from_status")
+  toStatus          IngestionDraftStatus? @map("to_status")
+  draftVersion      Int?                  @map("draft_version")
+  changes           Json?
+  metadata          Json?
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  draft           IngestionDraft?  @relation(fields: [draftId], references: [id], onDelete: SetNull)
+  asset           IngestionAsset?  @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  source          IngestionSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  run             IngestionRun?    @relation(fields: [runId], references: [id], onDelete: SetNull)
+  actorUser       User?            @relation("IngestionAuditUser", fields: [actorUserId], references: [id], onDelete: SetNull)
+  agentCredential AgentCredential? @relation(fields: [agentCredentialId], references: [id], onDelete: SetNull)
+
+  @@index([draftId, createdAt(sort: Desc)])
+  @@index([assetId, createdAt(sort: Desc)])
+  @@index([sourceId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@map("ingestion_audits")
 }
 
 /// 相册集
