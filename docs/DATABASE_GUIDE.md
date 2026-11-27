@@ -339,6 +339,7 @@ const media = await prisma.media.create({
 | `R2_ACCESS_KEY_ID` | R2 API Token 的 Access Key |
 | `R2_SECRET_ACCESS_KEY` | R2 API Token 的 Secret Key |
 | `R2_BUCKET_NAME` | 桶名称，固定为 `chilam-media` |
+| `R2_PRIVATE_BUCKET_NAME` | 管理员 Edit Mode 临时上传使用的私有桶；不得启用公开域名 |
 | `R2_PUBLIC_URL` | 公开访问的 URL（r2.dev 域名） |
 
 格式示例：
@@ -348,17 +349,20 @@ R2_ACCOUNT_ID="你的AccountID"
 R2_ACCESS_KEY_ID="你的AccessKeyID"
 R2_SECRET_ACCESS_KEY="你的SecretAccessKey"
 R2_BUCKET_NAME="chilam-media"
+R2_PRIVATE_BUCKET_NAME="chilam-private-staging"
 R2_PUBLIC_URL="https://pub-xxxxxxxx.r2.dev"
 ```
 
 **公开访问**：已启用 r2.dev 公开访问域名。上传到桶里的文件可以通过 `R2_PUBLIC_URL/文件路径` 直接访问。
+
+**私有暂存**：`R2_PRIVATE_BUCKET_NAME` 只存放管理员尚未提交的 Edit Mode 临时对象，不配置 r2.dev 或公开自定义域名。保存成功后服务端才复制到正式公开桶；未配置该变量时临时上传 fail closed。真实 Bucket 需在项目所有者确认后创建。
 
 ### 2.2 文件组织结构
 
 ```
 chilam-media/
 ├── images/    ← jpg, png, webp, gif, avif（单文件 ≤ 10MB）
-├── videos/    ← mp4, webm, mov（单文件 ≤ 100MB）
+├── videos/    ← mp4, webm, mov（单文件 ≤ 512MB）
 ├── audio/     ← mp3, wav, ogg, aac（单文件 ≤ 50MB）
 └── files/     ← pdf（单文件 ≤ 20MB）
 ```

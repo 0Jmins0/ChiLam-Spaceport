@@ -1,8 +1,9 @@
 # ChiLam-Spaceport P7 管理员工作台及 AI 自动资讯采编系统计划
 
-> 状态：已批准，进入分阶段实施  
-> 制定日期：2026-11-27  
-> 默认时区：Asia/Hong_Kong  
+> 状态：核心实现完成，P7.8 独立环境验收待执行
+> 制定日期：2026-11-27
+> 最近更新：2026-11-28
+> 默认时区：Asia/Hong_Kong
 > 原则：安全优先、人工审核、增量扩展、可回滚、不得破坏现有数据
 
 ## 1. 目标
@@ -26,7 +27,7 @@
 | 决策 | 结论 |
 | --- | --- |
 | 安全修复顺序 | P7.1 必须先于后台和采集功能 |
-| 管理员会话 | 迁移到 HttpOnly Cookie，过渡期兼容 Bearer token |
+| 管理员会话 | 浏览器统一使用 HttpOnly Cookie，不再读取或发送脚本可访问 Bearer token |
 | 管理员身份 | 停用遗留 `Admin` 登录，统一使用 `User.role = ADMIN` |
 | 留言审核 | 不再直接 APPROVED，进入审核流程 |
 | 管理角色 | 第一版仅保留 ADMIN |
@@ -38,8 +39,10 @@
 | 来源核实 | 首批账号、RSS、API 权限由项目所有者确认 |
 | AI | 本地 Ollama，默认不调用付费云端 Provider |
 | Worker 部署 | 现有 Windows 电脑，不开放公网入口 |
-| R2 私有 Bucket | 不新增；候选文件优先留在本地 |
+| 候选素材私有存储 | 不新增候选素材 Bucket；候选文件优先留在本地 D 盘 |
 | 未知图片授权 | 状态为 UNKNOWN，人工确认后才能上传正式 R2 |
+
+安全审查补充：现有管理员 Edit Mode 会先上传临时文件再提交保存，而正式 R2 Bucket 已公开，无法提供对象级私密性。当前实现因此对 Edit Mode 临时文件使用独立 `R2_PRIVATE_BUCKET_NAME` 并 fail closed；这不改变候选素材留在本地的决策。真实私有 Bucket 的创建、费用和环境变量配置仍需项目所有者在部署前确认；未配置时不得回退到公开临时路径。
 
 ## 3. 当前环境基线
 
@@ -85,6 +88,8 @@ P7.1 必须完成：
 7. 关闭 Next Image 的本地 IP 访问能力。
 8. 增加请求 Schema、字段长度、文件类型、大小和频率限制。
 9. 候选素材不得在审核前创建正式 `Media`。
+10. 浏览器不再读取、保存或发送脚本可访问 JWT；登录、注册和改密只轮换 HttpOnly Cookie。
+11. Edit Mode 临时对象只允许写入私有 R2，保存成功后才复制到公开正式路径。
 
 ## 5. 管理员工作台
 
@@ -171,7 +176,7 @@ contracts/ingestion-v1.schema.json
 
 SQLite 表：`source_state`、`fetch_job`、`ai_job`、`asset_job`、`dedupe_record`、`outbox`、`checkpoint`、`run_metric`、`dead_letter`。
 
-采用 WAL、事务领取任务、唯一约束和定期备份。Worker 只进行出站 HTTPS 请求。
+采用 WAL、事务领取任务、唯一约束和定期备份。Worker 只进行出站 HTTPS 请求。维护命令提供数据库完整性检查、在线备份、SHA-256 manifest、备份复核、只读清理计划和显式清理执行；清理永不触碰候选素材缓存。
 
 ## 10. 本地 AI
 
@@ -191,7 +196,7 @@ OLLAMA_NO_CLOUD=1
 
 AI 负责相关性、摘要、分类、标签、独家识别、关联建议、事实不确定性和图片分类。
 
-普通程序负责 URL、external ID、日期格式、来源域名、SHA-256、SimHash、pHash、OpenCC 繁简转换及基础去重。
+普通程序负责 URL、external ID、日期格式、来源域名、SHA-256、SimHash、pHash 及基础去重。简体中文摘要由 Ollama 结构化任务生成，并通过人工审核及 P7.8 `simplifiedChinese` 质量标签验收；当前未引入或宣称已部署 OpenCC。
 
 AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。失败时最多重试两次，再按规则切换 `qwen3:8b` 或进入人工处理。AI 不得生成输入中不存在的来源、日期、采访内容或授权状态。
 
@@ -270,10 +275,12 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] 公开可见性统一
 - [x] SSRF、字段限制和限流基础
 - [x] 安全回归测试
+- [x] 浏览器 Cookie-only 会话和遗留 localStorage JWT 清理
+- [x] 管理员 Edit Mode 私有暂存及保存后公开晋升
 
 验收门：游客和 USER 无法创建正式内容；隐藏内容不从任何公开入口泄露。
 
-当前验收记录（2026-11-27）：安全回归测试 8/8、TypeScript 类型检查及本次变更增量 ESLint 均通过。使用不可达的本地虚拟 `DATABASE_URL` 完成 `pnpm build`，包括 Prisma Client 生成、Next.js 编译、类型检查、页面数据收集和 42 个静态页面生成；未读取生产环境变量，也未执行数据库迁移。
+当前验收记录（2026-11-28）：安全回归测试 17/17、根项目全部回归测试 101/101、TypeScript 类型检查及本次变更定向 ESLint 均通过。使用不可达的本地虚拟 `DATABASE_URL` 完成 `pnpm build`，包括 Prisma Client 生成、Next.js 编译、类型检查、页面数据收集和 42 个静态页面生成；未读取生产数据库，也未执行数据库迁移。真实 `R2_PRIVATE_BUCKET_NAME` 尚未创建或联调。
 
 ### P7.2 管理员工作台
 
@@ -289,6 +296,10 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] Inbox、筛选、分页和批量操作
 - [x] 草稿编辑器、乐观锁、版本快照和审计
 - [x] 候选素材元数据、授权及人工审核
+- [x] 列表/卡片视图、平台筛选、AI 目标回退和发布前私有预览
+- [x] 草稿只保存人工实际修改字段，避免覆盖 AI 建议或既有人工值
+- [x] 结构化现有内容关联选择器、Interview 人工元数据和独立人工核实状态
+- [x] 素材来源、作者、版权说明和授权说明分字段编辑与审计
 
 ### P7.4 幂等发布
 
@@ -296,8 +307,10 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] Tag、ContentRelation 和已晋升 Media 关联
 - [x] 并发保护、失败状态、超时认领恢复和幂等重试
 - [x] 管理员批准后的候选文件正式 R2 晋升、租约绑定及失败补偿
+- [x] Agent 请求全端点 CAS 租约恢复和已持久化草稿对账
+- [x] R2 晋升提交失败后的来源证明、引用复核和并发安全补偿
 
-当前验收记录（2026-11-27）：P7 自动测试已并入根项目 66 项回归测试并全部通过，TypeScript 与 P7 增量 ESLint 通过。完整 ESLint 仍只有既有脚本 9 个 `no-explicit-any` 错误；生产构建已使用不可达的本地虚拟数据库地址完整通过。未执行迁移或生产数据库操作。
+当前验收记录（2026-11-28）：P7 自动测试已并入根项目 101 项回归测试并全部通过，TypeScript 与 P7 定向 ESLint 通过。完整 ESLint 仍只有既有脚本 9 个 `no-explicit-any` 错误和 3 个旧警告；全量 Prettier 基线仍有 196 个历史文件未格式化，本次 P7 目标文件均通过。生产构建已使用不可达的本地虚拟数据库地址完整通过。未执行迁移或生产数据库操作。
 
 ### P7.5 Agent 与本地 Worker
 
@@ -307,6 +320,10 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] Ollama Provider、4096 context、结构化输出和单任务串行推理
 - [x] 服务端心跳模型/API、后台健康展示和 Worker 本地指标
 - [x] Worker 定时心跳发送、远程已验证来源同步及失效配置保留
+- [x] Ollama 默认模型 readiness 门禁，缺少模型时 AI 队列不领取且其他队列继续
+- [x] SQLite 在线备份、完整性复核、保留策略和显式清理命令
+- [x] GPU、磁盘、最老待处理任务、维护状态和积压健康上报
+- [x] 只读 Windows 预检脚本和无人值守运行、回滚及验收手册
 
 ### P7.6 自动采集
 
@@ -322,17 +339,20 @@ AI 输出必须使用 JSON Schema，并经过 Zod/Ajv 和业务规则校验。�
 - [x] RSS/Atom 候选媒体元数据发现、去重和数量上限
 - [x] 管理员授权后的安全下载、内容寻址缓存和 Ollama 图片分类
 - [x] 授权确认、短时签名上传、R2 HEAD 校验和正式 Media 创建
-- [x] S 级、官方、失败、积压及发布失败站内通知与手动日报
+- [x] S 级、官方、失败、积压及发布失败站内通知与八分组真实数据日报
+- [x] 私有 Edit Mode 孤立临时对象预览、精确确认和限量清理
 - [ ] 经项目所有者确认的真实来源媒体联调和授权流程验收
 
 ### P7.8 回溯验收
 
+- [x] 离线评估协议和 CLI：覆盖率、分类、独家识别、摘要质量、素材分类及重复检测
+- [x] 合成数据集、严格输入上限、失败原因聚合和输出脱敏测试
 - [ ] 完整自然周和滚动七天测试
 - [ ] 覆盖率、分类、摘要和图片识别评估
 - [ ] Windows 重启及无人登录测试
 - [ ] 性能、清理、备份和恢复演练
 
-当前实施记录（2026-11-27）：根项目回归测试 66 项、Worker 回归测试 75 项全部通过；根项目与 Worker TypeScript、P7 定向 ESLint、Prettier、Prisma format/validate/generate 和 `pnpm build` 均通过。所有 Prisma 变更仅生成 additive migration 文件，未连接或迁移生产数据库。Worker 已具备审批后图片下载、20MiB 硬上限、逐跳 SSRF 校验、JPEG/PNG/GIF/WebP 魔数及尺寸验证、内容寻址私有缓存、单任务 Ollama 图片分析和租约幂等回调。真实来源、真实 Ollama、Windows Service、重启无人登录和完整自然周回溯仍未执行。
+当前实施记录（2026-11-28）：根项目回归测试 101 项、Worker 回归测试 90 项全部通过；根项目与 Worker TypeScript、P7 定向 ESLint、目标文件 Prettier、diff check、Prisma validate/generate 和 `pnpm build` 均通过。所有 Prisma 变更仅生成 additive migration 文件，未连接或迁移生产数据库。Worker 已具备审批后图片下载、20MiB 硬上限、逐跳 SSRF 校验、JPEG/PNG/GIF/WebP 魔数及尺寸验证、内容寻址私有缓存、单任务 Ollama 图片分析、租约幂等回调、在线备份、保留清理命令和完全离线的 P7.8 评估 CLI。真实来源、真实 Ollama、私有 R2、Windows Service、重启无人登录、备份恢复演练和完整自然周回溯仍未执行。
 
 ## 16. 测试策略
 

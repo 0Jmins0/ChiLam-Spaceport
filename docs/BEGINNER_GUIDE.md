@@ -125,8 +125,9 @@ pnpm install
 #    R2_ACCESS_KEY_ID="..."                R2 访问密钥
 #    R2_SECRET_ACCESS_KEY="..."            R2 机密密钥
 #    R2_BUCKET_NAME="chilam-media"         R2 存储桶名
+#    R2_PRIVATE_BUCKET_NAME="..."          管理员临时上传私有桶（不得公开）
 #    R2_PUBLIC_URL="https://pub-xxx.r2.dev" R2 公开访问地址
-#    ADMIN_JWT_SECRET="..."                管理员密钥
+#    USER_JWT_SECRET="..."                 用户及管理员统一会话密钥
 #    ⚠️ 这个文件包含密码，绝对不要提交到 Git
 
 # 3. 生成 Prisma 客户端
@@ -765,8 +766,9 @@ vercel link              # 关联项目（只需一次）
 | R2_ACCESS_KEY_ID | R2 访问密钥 ID |
 | R2_SECRET_ACCESS_KEY | R2 机密密钥 |
 | R2_BUCKET_NAME | R2 存储桶名（chilam-media） |
+| R2_PRIVATE_BUCKET_NAME | 管理员 Edit Mode 临时上传私有桶，不得公开 |
 | R2_PUBLIC_URL | R2 公开访问地址 |
-| ADMIN_JWT_SECRET | 管理员 JWT 密钥 |
+| USER_JWT_SECRET | 用户及管理员统一 JWT 签名密钥 |
 
 或用 CLI 批量添加：
 

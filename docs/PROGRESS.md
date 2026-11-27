@@ -1356,12 +1356,16 @@
 - [x] 公开列表、详情、时间线、关系和相册统一隐藏未批准或不可见内容
 - [x] 移除 Next Image 本地/内网地址访问能力
 - [x] 新增 8 项安全回归测试和 `pnpm typecheck`
+- [x] 浏览器登录改为 Cookie-only，会话响应不再返回 JWT，客户端不再读取或发送 `user_token`
+- [x] 普通上传在解析正文前鉴权，所有允许格式校验真实文件签名
+- [x] 管理员 Edit Mode 临时对象改用独立私有 R2，保存成功后才复制到公开正式路径
 
 ### 阶段 Git 记录
 
 - `2fb0199 docs: add P7 AI ingestion implementation plan`
 - `3316d42 fix(security): enforce authenticated write access`
 - `3afaef0 fix(security): isolate uploads and public visibility`
+- `1e7cc4f fix(security): harden browser sessions and media uploads`
 
 ### 验证结果
 
@@ -1369,7 +1373,7 @@
 - [x] `pnpm typecheck`：通过
 - [x] 本次变更增量 ESLint：通过
 - [ ] 全量 ESLint：仍有 3 个既有脚本共 9 个 `no-explicit-any` 错误，与 P7 变更无关
-- [ ] `pnpm build`：Prisma generate、Next.js 编译和类型检查通过；本机缺少 `DATABASE_URL`，页面数据收集阶段停止
+- [x] `pnpm build`：使用不可达的本地虚拟 `DATABASE_URL` 完整通过，未连接真实数据库
 - [x] 未执行 `prisma db seed`、数据库迁移、生产写入、部署或 main 合并
 
 ### P7.2-P7.4 管理工作台、草稿审核与发布
@@ -1385,7 +1389,12 @@
 - [x] 发布失败补偿、15 分钟超时认领恢复和重试
 - [x] P7 自动测试 28/28、TypeScript、增量 ESLint 通过
 - [x] 管理员批准后的候选文件正式 R2 晋升、租约绑定和失败补偿
-- [ ] 完整 build 仍需独立测试数据库；本机缺少 `DATABASE_URL`
+- [x] 审核收件箱增加列表/卡片视图、平台筛选、AI 目标回退和发布前私有预览
+- [x] Agent 全端点使用 CAS 租约完成/失败，过期 `RECEIVED` 请求可安全恢复并对账草稿
+- [x] 媒体晋升提交失败时只清理有上传来源证明、无正式引用且仍由原命令持有的对象
+- [x] 完整 build 使用不可达的本地虚拟 `DATABASE_URL` 通过，不依赖真实测试数据库
+- [x] 审核编辑器改为结构化关联选择器，AI 关联建议必须经管理员明确加入
+- [x] 新增 Interview 人工元数据、人工核实状态和分离的素材来源/版权字段
 
 ### 阶段 Git 记录补充
 
@@ -1406,6 +1415,13 @@
 - [x] 管理员确认授权后的安全下载、图片魔数及尺寸验证、内容寻址缓存和 Ollama 图片分类
 - [x] S 级、官方、来源失败、积压、发布失败通知及手动日报
 - [x] Worker 定时心跳、远程来源同步和成功/无更新/失败/访问受限运行上报
+- [x] Ollama readiness 门禁：默认模型缺失时暂停 AI 领取，fetch/outbox/asset 队列继续
+- [x] SQLite 在线备份、完整性/外键/schema 版本检查、SHA-256 manifest 和备份复核
+- [x] 成功队列历史、指标、dead letter 和旧备份的只读清理计划及显式执行命令
+- [x] 最老待处理任务年龄、数据库磁盘空间和维护状态纳入健康与心跳
+- [x] 八分组真实数据日报保留来源链接、发布时间、采集时间、分类和审核状态
+- [x] Windows 只读预检脚本及无人值守运行、回滚和重启验收手册
+- [x] P7.8 完全离线评估 CLI 和合成基准数据，覆盖摘要四维质量标签
 - [ ] 项目所有者确认真实媒体来源后进行授权下载和图片分类联调
 
 ### P7 阶段 Git 记录补充
@@ -1430,16 +1446,30 @@
 - `0d76812 feat(worker): discover feed media candidates`
 - `f1bbf6f feat(ingestion): add authorized asset acquisition`
 - `6aabc22 feat(worker): acquire and classify approved assets`
+- `baa2f34 docs: record P7 media acquisition completion`
+- `5eb6ede feat(worker): guard AI jobs on Ollama readiness`
+- `f4b9020 fix(admin): strengthen ingestion review workflow`
+- `f403d7e fix(ingestion): recover agent leases and compensate promotions`
+- `ddce401 feat(admin): expand ingestion source management`
+- `7dda6b3 feat(worker): add SQLite maintenance and backlog health`
+- `ad097ab feat(admin): add private temp upload maintenance`
+- `ecf32ca docs(worker): add Windows unattended runbook`
+- `48406fa feat(worker): add offline P7 evaluation tooling`
+- `42a12db feat(ingestion): complete structured review metadata`
+- `cdebddd feat(admin): add detailed daily ingestion digest`
 
 ### 当前验证与下一步
 
-- [x] 根项目回归测试 66/66 通过
-- [x] Worker 回归测试 75/75 通过
+- [x] 根项目回归测试 101/101 通过
+- [x] Worker 回归测试 90/90 通过
 - [x] 根项目与 Worker TypeScript 通过
-- [x] P7 定向 ESLint、Prettier 和 diff check 通过
-- [x] Prisma format、validate、generate 通过，使用虚拟本地 URL，未连接数据库
+- [x] P7 定向 ESLint、目标文件 Prettier 和 diff check 通过
+- [x] Prisma validate、generate 通过，使用虚拟本地 URL，未连接数据库
 - [x] `pnpm build` 使用不可达的本地虚拟 `DATABASE_URL` 完整通过，未连接真实数据库
+- [ ] 全量 ESLint 仍有 3 个既有脚本的 9 个 `no-explicit-any` 错误及 3 个旧警告，与 P7 变更无关
+- [ ] 全量 Prettier 基线仍有 196 个历史文件未格式化；本次 P7 目标文件检查通过
+- [ ] `R2_PRIVATE_BUCKET_NAME` 尚未创建或联调；未配置时管理员临时上传 fail closed，不得回退到公开 Bucket
 - [ ] Ollama 安装、模型下载、真实来源、一周回溯和 Windows 服务/重启验收待用户确认
 - [ ] additive migrations 尚未执行；生产数据库和部署均未操作
 
-下一步进入 P7.8 独立测试环境验收，并在用户确认后准备 additive migrations、Ollama、模型、真实来源和 Windows Service。媒体代码链路已完成，但真实来源授权、实际图片下载和本地模型结果仍需在独立环境验证。
+下一步进入 P7.8 独立测试环境验收，并在用户确认后准备 additive migrations、私有 R2、Ollama、模型、真实来源和 Windows Service。代码链路及本地自动化测试已完成，但真实来源授权、实际图片下载、本地模型结果、备份恢复和重启无人登录仍需在独立环境验证。
