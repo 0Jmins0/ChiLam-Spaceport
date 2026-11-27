@@ -5,6 +5,8 @@ export const AGENT_SIGNATURE_VERSION = 'v1';
 export interface AgentClientConfig {
   baseUrl: string;
   ingestPath: string;
+  configPath?: string;
+  heartbeatPath?: string;
   commandsPath?: string;
   assetCompletePathTemplate?: string;
   keyId: string;
@@ -76,9 +78,13 @@ export class AgentClient {
     this.fetchImpl = fetchImpl;
     this.baseUrl = assertAgentBaseUrl(config.baseUrl);
     if (!config.ingestPath.startsWith('/')) throw new Error('Agent ingestPath must start with /');
+    const configPath = config.configPath ?? '/api/agent/v1/config';
+    const heartbeatPath = config.heartbeatPath ?? '/api/agent/v1/heartbeat';
     const commandsPath = config.commandsPath ?? '/api/agent/v1/commands';
     const completionTemplate =
       config.assetCompletePathTemplate ?? '/api/agent/v1/assets/{id}/complete';
+    if (!configPath.startsWith('/')) throw new Error('Agent configPath must start with /');
+    if (!heartbeatPath.startsWith('/')) throw new Error('Agent heartbeatPath must start with /');
     if (!commandsPath.startsWith('/')) throw new Error('Agent commandsPath must start with /');
     if (!completionTemplate.startsWith('/') || !completionTemplate.includes('{id}')) {
       throw new Error('Agent assetCompletePathTemplate must contain {id} and start with /');
@@ -88,6 +94,22 @@ export class AgentClient {
 
   async submit<T>(payload: unknown, options: AgentSubmitOptions): Promise<T> {
     return this.signedRequest<T>('POST', this.config.ingestPath, JSON.stringify(payload), options);
+  }
+
+  async fetchConfig<T>(options: AgentRequestOptions = {}): Promise<T> {
+    const path = this.config.configPath ?? '/api/agent/v1/config';
+    return this.signedRequest<T>('GET', path, '', {
+      ...options,
+      idempotencyKey: options.idempotencyKey ?? `config-read:${randomUUID()}`,
+    });
+  }
+
+  async sendHeartbeat<T>(payload: unknown, options: AgentRequestOptions = {}): Promise<T> {
+    const path = this.config.heartbeatPath ?? '/api/agent/v1/heartbeat';
+    return this.signedRequest<T>('POST', path, JSON.stringify(payload), {
+      ...options,
+      idempotencyKey: options.idempotencyKey ?? `heartbeat:${randomUUID()}`,
+    });
   }
 
   async pollCommands<T>(options: AgentRequestOptions = {}): Promise<T> {

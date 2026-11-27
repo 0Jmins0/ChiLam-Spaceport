@@ -14,7 +14,7 @@ export interface HealthSnapshot {
   timestamp: string;
   uptimeSeconds: number;
   database: { path: string; writable: boolean };
-  ollama: { healthy: boolean };
+  ollama: { healthy: boolean; latencyMs: number };
   queues: QueueDepth[];
   gpu: GpuMetrics;
 }
@@ -116,13 +116,20 @@ export class HealthService {
     } catch {
       writable = false;
     }
-    const [gpu, ollamaHealthy] = await Promise.all([this.gpu.read(), this.ollamaHealth()]);
+    let ollamaLatencyMs = 0;
+    const ollamaCheck = (async () => {
+      const startedAt = performance.now();
+      const healthy = await this.ollamaHealth();
+      ollamaLatencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+      return healthy;
+    })();
+    const [gpu, ollamaHealthy] = await Promise.all([this.gpu.read(), ollamaCheck]);
     return {
       status: writable && ollamaHealthy ? 'ok' : 'degraded',
       timestamp: new Date().toISOString(),
       uptimeSeconds: Math.floor((Date.now() - this.startedAt) / 1000),
       database: { path: this.database.path, writable },
-      ollama: { healthy: ollamaHealthy },
+      ollama: { healthy: ollamaHealthy, latencyMs: ollamaLatencyMs },
       queues: this.queue.depths(),
       gpu,
     };

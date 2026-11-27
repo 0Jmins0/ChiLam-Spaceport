@@ -19,11 +19,21 @@
   "agent": {
     "baseUrl": "http://127.0.0.1:3000",
     "ingestPath": "/api/agent/v1/ingest",
+    "configPath": "/api/agent/v1/config",
+    "heartbeatPath": "/api/agent/v1/heartbeat",
     "commandsPath": "/api/agent/v1/commands",
     "assetCompletePathTemplate": "/api/agent/v1/assets/{id}/complete",
     "keyId": "replace-with-issued-agent-key-id",
     "secretEnv": "NEWS_RADAR_AGENT_SECRET",
     "timeoutMs": 30000
+  },
+  "remoteConfig": {
+    "enabled": false,
+    "refreshIntervalMs": 300000
+  },
+  "heartbeat": {
+    "enabled": false,
+    "intervalMs": 60000
   },
   "feeds": {
     "lookbackDays": 7,

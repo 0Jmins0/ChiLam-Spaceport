@@ -145,3 +145,41 @@ test('signs asset completion against the encoded dynamic path', async () => {
   assert.match(String(captured?.init.body), /"success":false/);
   assert.match(String(captured?.init.body), /"leaseExpiresAt":"2026-11-27T06:45:00.000Z"/);
 });
+
+test('signs config reads and heartbeat posts with independent replay values', async () => {
+  const captured: Array<{ url: string; init: RequestInit }> = [];
+  const client = new AgentClient(
+    {
+      baseUrl: 'https://example.test',
+      ingestPath: '/api/agent/v1/ingest',
+      configPath: '/api/agent/v1/config',
+      heartbeatPath: '/api/agent/v1/heartbeat',
+      keyId: 'key-1',
+      secret: 'secret-1',
+      timeoutMs: 1000,
+    },
+    (async (input: URL | RequestInfo, init?: RequestInit) => {
+      captured.push({ url: String(input), init: init ?? {} });
+      return new Response(JSON.stringify({ data: {} }), { status: 200 });
+    }) as typeof fetch,
+  );
+
+  await client.fetchConfig();
+  await client.sendHeartbeat({ schemaVersion: 'heartbeat-v1' });
+
+  assert.equal(captured[0].url, 'https://example.test/api/agent/v1/config');
+  assert.equal(captured[0].init.method, 'GET');
+  assert.equal(captured[0].init.body, undefined);
+  assert.equal(captured[1].url, 'https://example.test/api/agent/v1/heartbeat');
+  assert.equal(captured[1].init.method, 'POST');
+  assert.equal(captured[1].init.body, '{"schemaVersion":"heartbeat-v1"}');
+  const configHeaders = new Headers(captured[0].init.headers);
+  const heartbeatHeaders = new Headers(captured[1].init.headers);
+  assert.match(configHeaders.get('idempotency-key') ?? '', /^config-read:/);
+  assert.match(heartbeatHeaders.get('idempotency-key') ?? '', /^heartbeat:/);
+  assert.notEqual(configHeaders.get('x-agent-nonce'), heartbeatHeaders.get('x-agent-nonce'));
+  assert.notEqual(
+    configHeaders.get('x-agent-signature'),
+    heartbeatHeaders.get('x-agent-signature'),
+  );
+});

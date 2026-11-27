@@ -3,9 +3,11 @@ import { AssetPromotionRuntime } from '#src/asset-promotion';
 import { loadConfig } from '#src/config';
 import { RadarDatabase } from '#src/database';
 import { HealthService, NvidiaSmiGpuMetricsProvider } from '#src/metrics';
+import { HeartbeatRuntime } from '#src/heartbeat';
 import { OllamaProvider } from '#src/ollama';
 import { JobQueue } from '#src/queue';
 import { RssAtomAdapter } from '#src/rss-atom';
+import { RemoteConfigRuntime } from '#src/remote-config';
 import { StateStore } from '#src/state';
 import { NewsRadarWorker } from '#src/worker';
 
@@ -39,12 +41,21 @@ async function main(): Promise<void> {
   const agent = new AgentClient({ ...config.agent, secret });
   const worker = new NewsRadarWorker(config, database, queue, ollama, agent);
   const feeds = new RssAtomAdapter(config.feeds, queue, new StateStore(database));
+  const remoteConfig = new RemoteConfigRuntime(
+    config.remoteConfig,
+    config.feeds.sources,
+    agent,
+    feeds,
+  );
+  const heartbeat = new HeartbeatRuntime(config, agent, worker.health);
   const promotions = config.assetPromotion.enabled
     ? new AssetPromotionRuntime(config.assetPromotion, agent, queue)
     : null;
   worker.registerProcessor('fetch_job', (job) => feeds.process(job));
   if (promotions) worker.registerProcessor('asset_job', (job) => promotions.process(job));
   await worker.start();
+  await heartbeat.start();
+  await remoteConfig.start();
   await feeds.start();
   if (promotions) await promotions.start();
   console.log(
@@ -56,6 +67,8 @@ async function main(): Promise<void> {
   );
 
   const stop = async () => {
+    heartbeat.stop();
+    remoteConfig.stop();
     if (promotions) await promotions.stop();
     feeds.stop();
     await worker.stop();

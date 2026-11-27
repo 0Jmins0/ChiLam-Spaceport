@@ -45,6 +45,10 @@ test('loads Windows UTF-8 BOM configuration files', () => {
     assert.deepEqual(loaded.aiProvider, { mode: 'OLLAMA', cloud: { enabled: false } });
     assert.equal(loaded.feeds.lookbackDays, 7);
     assert.equal(loaded.agent.commandsPath, '/api/agent/v1/commands');
+    assert.equal(loaded.agent.configPath, '/api/agent/v1/config');
+    assert.equal(loaded.agent.heartbeatPath, '/api/agent/v1/heartbeat');
+    assert.deepEqual(loaded.remoteConfig, { enabled: false, refreshIntervalMs: 300_000 });
+    assert.deepEqual(loaded.heartbeat, { enabled: false, intervalMs: 60_000 });
     assert.equal(loaded.assetPromotion.enabled, false);
   } finally {
     rmSync(directory, { recursive: true, force: true });

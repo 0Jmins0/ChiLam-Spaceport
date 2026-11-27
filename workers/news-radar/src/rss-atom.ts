@@ -4,6 +4,7 @@ import { sha256 } from '#src/dedupe';
 import { decodeXmlBody, parseFeed } from '#src/feed-parser';
 import { JobQueue } from '#src/queue';
 import { SafeHttpClient, assertSafeHttpUrl } from '#src/safe-http';
+import { enqueueFetchRunReport } from '#src/run-report';
 import { StateStore } from '#src/state';
 import type { SourceState } from '#src/state';
 import type { QueueJob } from '#src/types';
@@ -19,6 +20,10 @@ export interface FeedSourceMetadata {
   priority: number;
   requestTimeoutMs: number;
   maxItemsPerPoll: number;
+  platform?: string;
+  method?: 'RSS' | 'ATOM';
+  keywords?: string[];
+  managedBy?: 'LOCAL' | 'REMOTE';
   nextCheckAt?: string;
   lastCheckedAt?: string;
   lastOutcome?:
@@ -114,6 +119,10 @@ function metadataFromConfig(
     priority: source.priority ?? 0,
     requestTimeoutMs: source.requestTimeoutMs ?? 30_000,
     maxItemsPerPoll: source.maxItemsPerPoll ?? 50,
+    platform: source.platform,
+    method: source.method ?? 'RSS',
+    keywords: source.keywords,
+    managedBy: source.managedBy ?? 'LOCAL',
   };
 }
 
@@ -138,6 +147,7 @@ export class RssAtomAdapter {
   private readonly queue: JobQueue;
   private readonly state: StateStore;
   private readonly clientFactory: ClientFactory;
+  private remoteKeys: Set<string>;
   private scheduler: NodeJS.Timeout | null = null;
 
   constructor(
@@ -149,6 +159,9 @@ export class RssAtomAdapter {
     this.config = config;
     this.queue = queue;
     this.state = state;
+    this.remoteKeys = new Set(
+      config.sources.filter((source) => source.managedBy === 'REMOTE').map((source) => source.key),
+    );
     this.clientFactory =
       clientFactory ??
       ((source) =>
@@ -192,6 +205,30 @@ export class RssAtomAdapter {
         });
       }
     }
+  }
+
+  private disableRemovedRemoteSources(configuredKeys: Set<string>): void {
+    for (const source of this.feedSources()) {
+      if (
+        source.metadata.managedBy !== 'REMOTE' ||
+        this.remoteKeys.has(source.sourceKey) ||
+        configuredKeys.has(source.sourceKey)
+      ) {
+        continue;
+      }
+      this.state.updateSource({
+        sourceKey: source.sourceKey,
+        status: 'DISABLED',
+        metadata: { ...source.metadata, enabled: false, nextCheckAt: undefined },
+      });
+    }
+  }
+
+  replaceConfiguredSources(sources: FeedSourceConfig[], remoteKeys: Set<string>): void {
+    this.config.sources = sources;
+    this.remoteKeys = new Set(remoteKeys);
+    this.syncConfiguredSources();
+    this.disableRemovedRemoteSources(new Set(sources.map((source) => source.key)));
   }
 
   async start(): Promise<void> {
@@ -273,13 +310,14 @@ export class RssAtomAdapter {
         },
         now,
       });
-      return {
+      const result: FeedFetchResult = {
         outcome: 'DISABLED',
         sourceKey: source.sourceKey,
         httpStatus: 0,
         parsedItems: 0,
         newItems: 0,
       };
+      return result;
     }
 
     try {
@@ -288,24 +326,71 @@ export class RssAtomAdapter {
         lastModified: source.lastModified,
       });
       if (response.status === 304) {
-        return this.recordNoUpdate(source, 'NOT_MODIFIED', response.status, now);
+        const result = this.recordNoUpdate(source, 'NOT_MODIFIED', response.status, now);
+        enqueueFetchRunReport(this.queue, {
+          job,
+          sourceKey: source.sourceKey,
+          sourceName: source.sourceName,
+          outcome: 'SUCCESS',
+          discoveredCount: 0,
+          duplicateCount: 0,
+          failedCount: 0,
+          checkpoint: source.checkpoint,
+          finishedAt: now,
+        });
+        return result;
       }
       if (response.status === 204) {
-        return this.recordNoUpdate(source, 'NO_UPDATE', response.status, now);
+        const result = this.recordNoUpdate(source, 'NO_UPDATE', response.status, now);
+        enqueueFetchRunReport(this.queue, {
+          job,
+          sourceKey: source.sourceKey,
+          sourceName: source.sourceName,
+          outcome: 'SUCCESS',
+          discoveredCount: 0,
+          duplicateCount: 0,
+          failedCount: 0,
+          checkpoint: source.checkpoint,
+          finishedAt: now,
+        });
+        return result;
       }
       if ([401, 403, 407, 451].includes(response.status)) {
-        return this.recordRestricted(source, response.status, 'Feed access is restricted', now);
+        const reason = 'Feed access is restricted';
+        const result = this.recordRestricted(source, response.status, reason, now);
+        enqueueFetchRunReport(this.queue, {
+          job,
+          sourceKey: source.sourceKey,
+          sourceName: source.sourceName,
+          outcome: 'INACCESSIBLE',
+          discoveredCount: 0,
+          duplicateCount: 0,
+          failedCount: 1,
+          checkpoint: source.checkpoint,
+          error: reason,
+          finishedAt: now,
+        });
+        return result;
       }
       if (response.status !== 200) throw new Error(`Feed request returned HTTP ${response.status}`);
 
       const contentType = response.headers['content-type']?.toLowerCase() ?? '';
       if (contentType.includes('text/html')) {
-        return this.recordRestricted(
-          source,
-          response.status,
-          'Feed endpoint returned HTML instead of RSS/Atom',
-          now,
-        );
+        const reason = 'Feed endpoint returned HTML instead of RSS/Atom';
+        const result = this.recordRestricted(source, response.status, reason, now);
+        enqueueFetchRunReport(this.queue, {
+          job,
+          sourceKey: source.sourceKey,
+          sourceName: source.sourceName,
+          outcome: 'INACCESSIBLE',
+          discoveredCount: 0,
+          duplicateCount: 0,
+          failedCount: 1,
+          checkpoint: source.checkpoint,
+          error: reason,
+          finishedAt: now,
+        });
+        return result;
       }
 
       const parsed = parseFeed(decodeXmlBody(response.body), {
@@ -316,13 +401,21 @@ export class RssAtomAdapter {
       const checkpoint = parseCheckpoint(source.checkpoint);
       const seen = new Set(checkpoint.seen);
       let newItems = 0;
+      let duplicateItems = 0;
+      let failedItems = 0;
       const fingerprints: string[] = [];
       for (const item of parsed.items.slice(0, source.metadata.maxItemsPerPoll)) {
         const fingerprint = itemFingerprint(item);
         fingerprints.push(fingerprint);
-        if (seen.has(fingerprint)) continue;
+        if (seen.has(fingerprint)) {
+          duplicateItems += 1;
+          continue;
+        }
         if (!isInsideLookback(item, now, this.config.lookbackDays)) continue;
-        if (!item.url) continue;
+        if (!item.url) {
+          failedItems += 1;
+          continue;
+        }
         const result = this.queue.enqueueIfAbsent(
           'ai_job',
           {
@@ -374,6 +467,17 @@ export class RssAtomAdapter {
         },
         now,
       });
+      enqueueFetchRunReport(this.queue, {
+        job,
+        sourceKey: source.sourceKey,
+        sourceName: source.sourceName,
+        outcome: 'SUCCESS',
+        discoveredCount: parsed.items.length,
+        duplicateCount: duplicateItems,
+        failedCount: failedItems,
+        checkpoint: JSON.stringify(nextCheckpoint),
+        finishedAt: now,
+      });
       return {
         outcome,
         sourceKey: source.sourceKey,
@@ -393,6 +497,18 @@ export class RssAtomAdapter {
           lastError: error instanceof Error ? error.message : String(error),
         },
         now,
+      });
+      enqueueFetchRunReport(this.queue, {
+        job,
+        sourceKey: source.sourceKey,
+        sourceName: source.sourceName,
+        outcome: 'FAILED',
+        discoveredCount: 0,
+        duplicateCount: 0,
+        failedCount: 1,
+        checkpoint: source.checkpoint,
+        error,
+        finishedAt: now,
       });
       throw error;
     }

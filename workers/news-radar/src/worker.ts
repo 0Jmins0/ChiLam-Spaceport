@@ -45,6 +45,7 @@ export class NewsRadarWorker {
   readonly queue: JobQueue;
   readonly ollama: OllamaProvider;
   readonly agent: AgentClient;
+  readonly health: HealthService;
 
   constructor(
     config: RadarConfig,
@@ -59,6 +60,12 @@ export class NewsRadarWorker {
     this.ollama = ollama;
     this.agent = agent;
     this.metrics = new MetricRecorder(database);
+    this.health = new HealthService(
+      this.database,
+      this.queue,
+      new NvidiaSmiGpuMetricsProvider(),
+      () => this.ollama.isHealthy(),
+    );
     const rssAi = new RssAiOrchestrator(ollama, queue);
     this.registerProcessor('ai_job', async (job) => {
       if (job.kind === RSS_AI_JOB_KIND) return rssAi.process(job);
@@ -85,13 +92,7 @@ export class NewsRadarWorker {
     for (const queue of this.processors.keys()) {
       this.queue.recoverStale(queue, this.config.leaseTimeoutMs);
     }
-    const health = new HealthService(
-      this.database,
-      this.queue,
-      new NvidiaSmiGpuMetricsProvider(),
-      () => this.ollama.isHealthy(),
-    );
-    this.metricsServer = await startMetricsServer(health, this.config.metrics);
+    this.metricsServer = await startMetricsServer(this.health, this.config.metrics);
     this.loops = [...this.processors.entries()].map(([queue, processor]) =>
       this.runLoop(queue, processor),
     );

@@ -144,6 +144,15 @@ test('uses ETag/Last-Modified, persists checkpoints, and only queues new feed it
         .prepare('SELECT payload_json FROM ai_job ORDER BY created_at')
         .all() as Array<{ payload_json: string }>;
       assert.equal(aiJobs.length, 2);
+      const runReports = database.connection
+        .prepare('SELECT payload_json FROM outbox ORDER BY created_at')
+        .all() as Array<{ payload_json: string }>;
+      assert.equal(runReports.length, 3);
+      assert.ok(
+        runReports.every(
+          (row) => JSON.parse(row.payload_json).submission.run.outcome === 'SUCCESS',
+        ),
+      );
       assert.match(aiJobs[0].payload_json, /ingestionCandidate/);
       const source = state.getSource('source-a');
       assert.equal(source?.etag, '"v2"');
@@ -182,13 +191,37 @@ test('only queues recent or undated items and checkpoints skipped feed entries',
 });
 
 test('records restricted access separately from a no-update response', async () => {
-  await withAdapter([response(403)], async ({ adapter, queue, state }) => {
+  await withAdapter([response(403)], async ({ adapter, database, queue, state }) => {
     const result = await runScheduledFetch(adapter, queue, new Date('2026-11-27T04:00:00.000Z'));
     assert.equal(result.outcome, 'ACCESS_RESTRICTED');
     const source = state.getSource<{ lastOutcome: string }>('source-a');
     assert.equal(source?.status, 'ACCESS_RESTRICTED');
     assert.equal(source?.metadata.lastOutcome, 'ACCESS_RESTRICTED');
     assert.equal(source?.failureCount, 1);
+    const outbox = database.connection.prepare('SELECT payload_json FROM outbox').get() as {
+      payload_json: string;
+    };
+    const submission = JSON.parse(outbox.payload_json).submission;
+    assert.equal(submission.run.outcome, 'INACCESSIBLE');
+    assert.deepEqual(submission.drafts, []);
+    assert.deepEqual(submission.assets, []);
+  });
+});
+
+test('queues a failed run report before preserving fetch retry behavior', async () => {
+  await withAdapter([response(500)], async ({ adapter, database, queue }) => {
+    const now = new Date('2026-11-27T04:30:00.000Z');
+    assert.equal(adapter.scheduleDue(now), 1);
+    const job = queue.claim('fetch_job', 'test-worker', now);
+    assert.ok(job);
+    await assert.rejects(() => adapter.process(job!, now), /HTTP 500/);
+    const outbox = database.connection.prepare('SELECT payload_json FROM outbox').get() as {
+      payload_json: string;
+    };
+    const submission = JSON.parse(outbox.payload_json).submission;
+    assert.equal(submission.run.outcome, 'FAILED');
+    assert.equal(submission.run.failedCount, 1);
+    assert.equal(job?.status, 'RUNNING');
   });
 });
 
@@ -208,5 +241,38 @@ test('schedules an enabled RSS source stored only in source_state', async () => 
       },
     });
     assert.equal(adapter.scheduleDue(new Date('2026-11-27T05:00:00.000Z')), 2);
+  });
+});
+
+test('does not report a residual fetch job after its source is disabled', async () => {
+  await withAdapter([], async ({ adapter, database, queue, state }) => {
+    const now = new Date('2026-11-27T05:30:00.000Z');
+    assert.equal(adapter.scheduleDue(now), 1);
+    const job = queue.claim('fetch_job', 'test-worker', now);
+    assert.ok(job);
+    const source = state.getSource<{
+      enabled: boolean;
+      adapter: 'RSS_ATOM';
+      url: string;
+      intervalMs: number;
+      priority: number;
+      requestTimeoutMs: number;
+      maxItemsPerPoll: number;
+    }>('source-a');
+    assert.ok(source);
+    state.updateSource({
+      sourceKey: 'source-a',
+      status: 'DISABLED',
+      metadata: { ...source!.metadata, enabled: false },
+      now,
+    });
+
+    const result = await adapter.process(job!, now);
+    assert.equal(result.outcome, 'DISABLED');
+    const outboxCount = database.connection
+      .prepare('SELECT COUNT(*) AS count FROM outbox')
+      .get() as { count: number };
+    assert.equal(outboxCount.count, 0);
+    assert.equal(state.getSource('source-a')?.status, 'DISABLED');
   });
 });

@@ -22,6 +22,8 @@ export interface RadarConfig {
   agent: {
     baseUrl: string;
     ingestPath: string;
+    configPath: string;
+    heartbeatPath: string;
     commandsPath: string;
     assetCompletePathTemplate: string;
     keyId: string;
@@ -35,6 +37,14 @@ export interface RadarConfig {
     maxResponseBytes: number;
     userAgent: string;
     sources: FeedSourceConfig[];
+  };
+  remoteConfig: {
+    enabled: boolean;
+    refreshIntervalMs: number;
+  };
+  heartbeat: {
+    enabled: boolean;
+    intervalMs: number;
   };
   assetPromotion: {
     enabled: boolean;
@@ -55,6 +65,10 @@ export interface FeedSourceConfig {
   priority?: number;
   requestTimeoutMs?: number;
   maxItemsPerPoll?: number;
+  platform?: string;
+  method?: 'RSS' | 'ATOM';
+  keywords?: string[];
+  managedBy?: 'LOCAL' | 'REMOTE';
 }
 
 function requirePositiveInteger(value: unknown, name: string): number {
@@ -67,6 +81,8 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
   const configPath = resolve(path);
   const raw = readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '');
   const parsed = JSON.parse(raw) as RadarConfig;
+  parsed.agent.configPath ??= '/api/agent/v1/config';
+  parsed.agent.heartbeatPath ??= '/api/agent/v1/heartbeat';
   parsed.agent.commandsPath ??= '/api/agent/v1/commands';
   parsed.agent.assetCompletePathTemplate ??= '/api/agent/v1/assets/{id}/complete';
   parsed.aiProvider ??= { mode: 'OLLAMA', cloud: { enabled: false } };
@@ -80,6 +96,8 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
     sources: [],
   };
   parsed.feeds.lookbackDays ??= 7;
+  parsed.remoteConfig ??= { enabled: false, refreshIntervalMs: 300_000 };
+  parsed.heartbeat ??= { enabled: false, intervalMs: 60_000 };
   parsed.assetPromotion ??= {
     enabled: false,
     cacheRoot: './cache/private-assets',
@@ -109,6 +127,12 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
   }
   if (!parsed.agent.commandsPath.startsWith('/')) {
     throw new Error('agent.commandsPath must start with /');
+  }
+  if (!parsed.agent.configPath.startsWith('/')) {
+    throw new Error('agent.configPath must start with /');
+  }
+  if (!parsed.agent.heartbeatPath.startsWith('/')) {
+    throw new Error('agent.heartbeatPath must start with /');
   }
   if (
     !parsed.agent.assetCompletePathTemplate.startsWith('/') ||
@@ -164,7 +188,22 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
         `feeds.sources[${index}].maxItemsPerPoll`,
       );
     }
+    source.managedBy = 'LOCAL';
   }
+  if (typeof parsed.remoteConfig.enabled !== 'boolean') {
+    throw new Error('remoteConfig.enabled must be a boolean');
+  }
+  parsed.remoteConfig.refreshIntervalMs = requirePositiveInteger(
+    parsed.remoteConfig.refreshIntervalMs,
+    'remoteConfig.refreshIntervalMs',
+  );
+  if (typeof parsed.heartbeat.enabled !== 'boolean') {
+    throw new Error('heartbeat.enabled must be a boolean');
+  }
+  parsed.heartbeat.intervalMs = requirePositiveInteger(
+    parsed.heartbeat.intervalMs,
+    'heartbeat.intervalMs',
+  );
   if (typeof parsed.assetPromotion.enabled !== 'boolean') {
     throw new Error('assetPromotion.enabled must be a boolean');
   }
