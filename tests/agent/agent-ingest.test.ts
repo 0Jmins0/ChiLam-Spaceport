@@ -35,6 +35,9 @@ test('agent route verifies signature before parsing and only persists drafts', (
   assert.match(route, /INGESTION_AGENT_ENABLED/);
   assert.match(route, /beginAgentRequest/);
   assert.match(service, /targetType: null/);
+  assert.match(service, /aiTitle: draft\.aiTitle/);
+  assert.match(service, /aiCategory: draft\.aiCategory/);
+  assert.match(service, /aiModel: draft\.aiModel/);
   assert.match(service, /ingestionAsset\.create/);
   assert.doesNotMatch(service, /media\.create/);
   assert.ok(auth.indexOf('verifyAgentSignature') < auth.indexOf("scope: 'agent-api-credential'"));

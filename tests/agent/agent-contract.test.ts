@@ -32,9 +32,14 @@ const validSubmission = {
       clientDraftId: 'draft-1',
       sourceName: 'Official YouTube',
       sourcePlatform: 'YOUTUBE',
-      originalTitle: '采访标题',
+      originalTitle: 'Interview title',
       originalUrl: 'https://www.youtube.com/watch?v=abc123',
       collectedAt: '2026-11-27T12:00:00.000Z',
+      aiTitle: 'Suggested title',
+      aiSummary: 'Simplified Chinese summary',
+      aiCategory: 'INTERVIEW',
+      aiModel: 'qwen3.5:4b',
+      aiProcessedAt: '2026-11-27T12:00:00.000Z',
       targetType: 'INTERVIEW',
       priority: 'A',
       assetIds: ['asset-1'],
@@ -52,7 +57,7 @@ const validSubmission = {
   ],
 };
 
-test('ingestion v1 JSON Schema 接受有效请求并校验素材引用', () => {
+test('ingestion v1 accepts valid requests and validates asset references', () => {
   const valid = validateIngestionSubmission(validSubmission);
   assert.equal(valid.success, true);
 
@@ -64,7 +69,23 @@ test('ingestion v1 JSON Schema 接受有效请求并校验素材引用', () => {
   if (!invalid.success) assert.ok(invalid.issues.some((issue) => issue.code === 'reference'));
 });
 
-test('ingestion v1 拒绝未知字段、超长标题和非 HTTP URL', () => {
+test('ingestion v1 preserves bounded AI provenance fields', () => {
+  const result = validateIngestionSubmission(validSubmission);
+  assert.equal(result.success, true);
+  if (result.success) {
+    assert.equal(result.data.drafts[0]?.aiModel, 'qwen3.5:4b');
+    assert.equal(result.data.drafts[0]?.aiCategory, 'INTERVIEW');
+    assert.equal(result.data.drafts[0]?.aiProcessedAt, '2026-11-27T12:00:00.000Z');
+  }
+
+  const invalid = validateIngestionSubmission({
+    ...validSubmission,
+    drafts: [{ ...validSubmission.drafts[0], aiModel: 'x'.repeat(121) }],
+  });
+  assert.equal(invalid.success, false);
+});
+
+test('ingestion v1 rejects unknown fields, oversized titles, and non-HTTP URLs', () => {
   const invalid = validateIngestionSubmission({
     ...validSubmission,
     unexpected: true,
@@ -84,7 +105,7 @@ test('ingestion v1 拒绝未知字段、超长标题和非 HTTP URL', () => {
   }
 });
 
-test('HMAC 签名绑定请求正文并限制时间偏差', () => {
+test('HMAC signatures bind the body and enforce timestamp tolerance', () => {
   const input: AgentSignatureInput = {
     method: 'POST',
     path: '/api/agent/v1/ingest',
@@ -108,7 +129,7 @@ test('HMAC 签名绑定请求正文并限制时间偏差', () => {
   );
 });
 
-test('SSRF 初筛与 DNS 复核拒绝本机、私网和元数据地址', () => {
+test('SSRF checks reject local, private, and metadata addresses', () => {
   assert.equal(validateExternalHttpUrl('https://example.com/news').ok, true);
   assert.equal(validateExternalHttpUrl('http://127.0.0.1/admin').ok, false);
   assert.equal(validateExternalHttpUrl('http://[::ffff:127.0.0.1]/').ok, false);
@@ -119,7 +140,7 @@ test('SSRF 初筛与 DNS 复核拒绝本机、私网和元数据地址', () => {
   assert.equal(validateResolvedExternalAddresses('example.com', ['10.0.0.1']).ok, false);
 });
 
-test('Agent 日志脱敏隐藏凭证及 URL 查询密钥', () => {
+test('Agent log redaction hides credentials and URL query secrets', () => {
   assert.deepEqual(
     redactAgentLogValue({
       authorization: 'HMAC secret',

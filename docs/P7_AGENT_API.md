@@ -8,15 +8,15 @@ The submitted `run.sourceKey` must already exist in the administrator-managed `I
 
 ## Authentication headers
 
-| Header | Requirement |
-| --- | --- |
-| `X-Agent-Key-Id` | Active machine credential key ID |
-| `X-Agent-Timestamp` | ISO 8601 timestamp, within five minutes |
-| `X-Agent-Nonce` | Unique 16-200 character nonce |
-| `Idempotency-Key` | Stable key for one submission |
-| `X-Agent-Signature-Version` | `v1` |
-| `X-Agent-Signature` | Lowercase or uppercase hex HMAC-SHA256 |
-| `Content-Type` | `application/json` |
+| Header                      | Requirement                             |
+| --------------------------- | --------------------------------------- |
+| `X-Agent-Key-Id`            | Active machine credential key ID        |
+| `X-Agent-Timestamp`         | ISO 8601 timestamp, within five minutes |
+| `X-Agent-Nonce`             | Unique 16-200 character nonce           |
+| `Idempotency-Key`           | Stable key for one submission           |
+| `X-Agent-Signature-Version` | `v1`                                    |
+| `X-Agent-Signature`         | Lowercase or uppercase hex HMAC-SHA256  |
+| `Content-Type`              | `application/json`                      |
 
 Canonical request:
 
@@ -44,6 +44,8 @@ Every URL is checked before storage. Localhost, private IPs, metadata endpoints,
 
 The Agent recommendation is stored in `aiTargetType`; the formal `targetType` remains unset until an administrator confirms it. Asset records remain `IngestionAsset` candidates and never create `Media` records during ingestion.
 
+Optional AI provenance fields are `aiTitle`, `aiSummary`, `aiCategory`, `aiModel`, and `aiProcessedAt`. They preserve the Worker recommendation and actual local model used. They never replace administrator edits, and they must not contain invented source, date, interview, or authorization claims.
+
 For a locally cached candidate, `localCacheKey` is an opaque Worker-relative identifier such as `assets/example.jpg`. It is not a server filesystem path and must not contain drive letters, backslashes, empty segments, `.` or `..`. Promotion additionally requires `mimeType`, `byteSize`, and `sha256`.
 
 ## Success response
@@ -65,19 +67,19 @@ New submissions return HTTP 201. An accepted idempotent replay returns HTTP 200 
 
 ## Error codes
 
-| Code | Meaning |
-| --- | --- |
-| `INVALID_CREDENTIAL` | Credential is missing, revoked, expired, or unknown |
-| `INSUFFICIENT_SCOPE` | Credential does not contain `ingest` |
-| `INVALID_SIGNATURE` | Signature or timestamp validation failed |
-| `REPLAY_DETECTED` | Nonce was already used |
-| `IDEMPOTENCY_CONFLICT` | Same idempotency key, different body |
-| `RATE_LIMITED` | Credential request rate exceeded |
-| `SCHEMA_VALIDATION_FAILED` | Request does not match ingestion v1 |
-| `URL_VALIDATION_FAILED` | One or more URLs violate storage policy |
-| `SOURCE_NOT_CONFIGURED` | `sourceKey` is absent from the channel library |
-| `SOURCE_UNVERIFIED` | The source exists but has not been manually verified |
-| `SOURCE_DISABLED` | The configured source is disabled |
+| Code                       | Meaning                                              |
+| -------------------------- | ---------------------------------------------------- |
+| `INVALID_CREDENTIAL`       | Credential is missing, revoked, expired, or unknown  |
+| `INSUFFICIENT_SCOPE`       | Credential does not contain `ingest`                 |
+| `INVALID_SIGNATURE`        | Signature or timestamp validation failed             |
+| `REPLAY_DETECTED`          | Nonce was already used                               |
+| `IDEMPOTENCY_CONFLICT`     | Same idempotency key, different body                 |
+| `RATE_LIMITED`             | Credential request rate exceeded                     |
+| `SCHEMA_VALIDATION_FAILED` | Request does not match ingestion v1                  |
+| `URL_VALIDATION_FAILED`    | One or more URLs violate storage policy              |
+| `SOURCE_NOT_CONFIGURED`    | `sourceKey` is absent from the channel library       |
+| `SOURCE_UNVERIFIED`        | The source exists but has not been manually verified |
+| `SOURCE_DISABLED`          | The configured source is disabled                    |
 
 ## Administrator JSON import
 

@@ -18,6 +18,8 @@ export const INGESTION_LIMITS = {
   language: 35,
   rawText: 100_000,
   summary: 5_000,
+  category: 120,
+  model: 120,
   tag: 50,
   relationReason: 1_000,
   uncertainty: 1_000,
@@ -105,7 +107,11 @@ export interface IngestionDraftV1 {
   collectedAt: string;
   language?: string;
   rawText?: string;
+  aiTitle?: string;
   aiSummary?: string;
+  aiCategory?: string;
+  aiModel?: string;
+  aiProcessedAt?: string;
   targetType: IngestionTargetType;
   priority: IngestionPriority;
   exclusiveCandidate?: boolean;

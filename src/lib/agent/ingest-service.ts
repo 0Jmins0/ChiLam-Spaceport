@@ -69,6 +69,18 @@ function draftHashes(draft: IngestionDraftV1) {
   };
 }
 
+function hasAiAnalysis(draft: IngestionDraftV1) {
+  return Boolean(
+    draft.aiTitle ||
+    draft.aiSummary ||
+    draft.aiCategory ||
+    draft.aiModel ||
+    draft.tags?.length ||
+    draft.relationSuggestions?.length ||
+    draft.uncertainties?.length,
+  );
+}
+
 async function dispatchIngestionNotifications(
   submission: IngestionSubmissionV1,
   result: AgentIngestionResult,
@@ -299,17 +311,21 @@ export async function persistAgentSubmission(
               rawPayload: jsonValue(draft),
               contentHash: hashes.contentHash,
               titleHash: hashes.titleHash,
+              aiTitle: draft.aiTitle,
               aiSummary: draft.aiSummary,
               aiTargetType: draft.targetType,
+              aiCategory: draft.aiCategory,
               aiTags: draft.tags || [],
               aiRelatedContent: jsonValue(draft.relationSuggestions),
               aiPriority: draft.priority,
               aiIsExclusive: draft.exclusiveCandidate,
               aiUncertainties: jsonValue(draft.uncertainties),
+              aiModel: draft.aiModel,
               aiSchemaVersion: submission.schemaVersion,
-              aiProcessedAt:
-                draft.aiSummary || draft.tags?.length ? new Date(submission.submittedAt) : null,
-              aiVersion: 1,
+              aiProcessedAt: hasAiAnalysis(draft)
+                ? new Date(draft.aiProcessedAt || submission.submittedAt)
+                : null,
+              aiVersion: hasAiAnalysis(draft) ? 1 : 0,
               targetType: null,
               priority: draft.priority,
               status: IngestionDraftStatus.PENDING,
@@ -385,7 +401,7 @@ export async function persistAgentSubmission(
               metadata: { clientDraftId: draft.clientDraftId, assetCount: draftAssets.length },
             },
           });
-          if (draft.aiSummary || draft.tags?.length || draft.relationSuggestions?.length) {
+          if (hasAiAnalysis(draft)) {
             await tx.ingestionAudit.create({
               data: {
                 draftId: created.id,
@@ -396,7 +412,10 @@ export async function persistAgentSubmission(
                 agentCredentialId: context.credentialId,
                 action: IngestionAuditAction.AI_PROCESSED,
                 draftVersion: created.version,
-                metadata: { schemaVersion: submission.schemaVersion },
+                metadata: {
+                  schemaVersion: submission.schemaVersion,
+                  model: draft.aiModel || null,
+                },
               },
             });
           }
