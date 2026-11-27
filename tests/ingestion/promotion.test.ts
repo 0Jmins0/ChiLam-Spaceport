@@ -57,6 +57,7 @@ test('promotion requires admin approval and verifies R2 before creating Media', 
   assert.match(service, /ASSET_PROMOTED/);
   assert.match(service, /promotionLeaseExpiresAt\.toISOString\(\) !== input\.leaseExpiresAt/);
   assert.match(service, /asset_promotion\.lease_expired/);
+  assert.match(service, /Completed promotion is not owned by this credential/);
 });
 
 test('promotion endpoints authenticate before reading or mutating data', () => {

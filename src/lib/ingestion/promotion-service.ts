@@ -290,6 +290,12 @@ export async function completeAssetPromotion(
   const asset = await prisma.ingestionAsset.findUnique({ where: { id: assetId } });
   if (!asset) throw new IngestionNotFoundError('Asset not found');
   if (asset.status === IngestionAssetStatus.PROMOTED && asset.promotedMediaId) {
+    if (
+      asset.promotionCredentialId !== credentialId ||
+      asset.promotionObjectKey !== input.objectKey
+    ) {
+      throw new IngestionConflictError('Completed promotion is not owned by this credential');
+    }
     return { assetId, mediaId: asset.promotedMediaId, idempotent: true };
   }
   if (
