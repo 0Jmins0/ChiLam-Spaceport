@@ -922,6 +922,7 @@ model IngestionSource {
   timezone             String                @default("Asia/Hong_Kong")
   checkIntervalMinutes Int                   @default(15) @map("check_interval_minutes")
   isEnabled            Boolean               @default(true) @map("is_enabled")
+  isOfficial           Boolean               @default(false) @map("is_official")
   nextCheckAt          DateTime?             @map("next_check_at") @db.Timestamptz(3)
   lastSuccessAt        DateTime?             @map("last_success_at") @db.Timestamptz(3)
   lastFailureAt        DateTime?             @map("last_failure_at") @db.Timestamptz(3)

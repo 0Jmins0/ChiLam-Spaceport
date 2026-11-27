@@ -23,8 +23,13 @@ export async function GET(request: NextRequest) {
   if (!admin) return NextResponse.json({ error: '未授权访问' }, { status: 401 });
 
   const params = request.nextUrl.searchParams;
+  const rawType = params.get('type');
+  const type = notificationType(rawType);
+  if (rawType && !type) {
+    return NextResponse.json({ error: '通知类型无效' }, { status: 400 });
+  }
   const data = await listAdminNotifications(admin.adminId, {
-    type: notificationType(params.get('type')),
+    type,
     read: readFilter(params.get('read')),
     page: Number(params.get('page')) || 1,
     pageSize: Number(params.get('pageSize')) || 25,
@@ -43,10 +48,12 @@ export async function PATCH(request: NextRequest) {
 
   try {
     if (body.all === true) {
-      const result = await markAllAdminNotificationsRead(
-        admin.adminId,
-        notificationType(typeof body.type === 'string' ? body.type : null),
-      );
+      const rawType = typeof body.type === 'string' ? body.type : null;
+      const type = notificationType(rawType);
+      if (rawType && !type) {
+        return NextResponse.json({ error: '通知类型无效' }, { status: 400 });
+      }
+      const result = await markAllAdminNotificationsRead(admin.adminId, type);
       return NextResponse.json({ data: result });
     }
 

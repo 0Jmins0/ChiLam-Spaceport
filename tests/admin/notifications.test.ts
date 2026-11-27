@@ -80,6 +80,28 @@ test('通知页面和 API 在读取或解析正文前执行管理员鉴权', () 
   }
 });
 
+test('通知筛选拒绝非法类型且分页值必须为安全正整数', () => {
+  const route = read('src/app/api/admin/notifications/route.ts');
+  const service = read('src/lib/admin-notifications.ts');
+  assert.match(route, /rawType && !type/);
+  assert.match(route, /通知类型无效/);
+  assert.match(service, /Number\.isSafeInteger\(rawPage\)/);
+  assert.match(service, /Number\.isSafeInteger\(rawPageSize\)/);
+});
+
+test('采集和发布流程触发真实事件通知且通知失败不回滚主事务', () => {
+  const ingestion = read('src/lib/agent/ingest-service.ts');
+  const publication = read('src/lib/ingestion/publication/service.ts');
+  assert.match(ingestion, /EXCLUSIVE_DRAFT/);
+  assert.match(ingestion, /OFFICIAL_DRAFT/);
+  assert.match(ingestion, /isOfficial/);
+  assert.match(ingestion, /SOURCE_FAILURE/);
+  assert.match(ingestion, /REVIEW_BACKLOG/);
+  assert.match(ingestion, /dispatchIngestionNotifications\(submission, result\)\.catch/);
+  assert.match(publication, /PUBLISH_FAILURE/);
+  assert.match(publication, /notifyActiveAdmins\(/);
+});
+
 test('日报只读取真实 ingestion 数据并使用每日去重键', () => {
   const source = read('src/lib/admin-notifications.ts');
   assert.match(source, /ingestionDraft\.count/);

@@ -70,6 +70,16 @@ test('asset review is admin-only, versioned, and audited', () => {
   assert.match(service, /\['PROMOTING', 'PROMOTED'\]/);
 });
 
+test('source management persists administrator-confirmed official source status', () => {
+  const service = read('src/lib/ingestion/source-service.ts');
+  const component = read('src/components/admin/ingestion/SourceOperations.tsx');
+  const schema = read('prisma/schema.prisma');
+  assert.match(schema, /isOfficial\s+Boolean\s+@default\(false\)/);
+  assert.match(service, /isOfficial: input\.isOfficial === true/);
+  assert.match(service, /typeof input\.isOfficial !== 'boolean'/);
+  assert.match(component, /name="isOfficial"/);
+});
+
 test('publish endpoint requires admin and uses the idempotent publication service', () => {
   const route = read('src/app/api/admin/ingestion/drafts/[id]/publish/route.ts');
   const service = read('src/lib/ingestion/publication/service.ts');

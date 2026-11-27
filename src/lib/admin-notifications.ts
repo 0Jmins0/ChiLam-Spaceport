@@ -124,8 +124,11 @@ export async function listAdminNotifications(
   filters: AdminNotificationFilters = {},
 ) {
   const prisma = await getPrisma();
-  const page = Math.max(1, Math.trunc(filters.page ?? 1));
-  const pageSize = Math.min(50, Math.max(1, Math.trunc(filters.pageSize ?? 25)));
+  const rawPage = filters.page ?? 1;
+  const rawPageSize = filters.pageSize ?? 25;
+  const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+  const pageSize =
+    Number.isSafeInteger(rawPageSize) && rawPageSize > 0 ? Math.min(50, rawPageSize) : 25;
   const where = notificationWhere(recipientId, filters);
 
   const [items, totalCount, unreadCount] = await Promise.all([

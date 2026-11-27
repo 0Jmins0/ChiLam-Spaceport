@@ -21,6 +21,7 @@ export interface SourceInput {
   keywords?: unknown;
   checkIntervalMinutes?: unknown;
   isEnabled?: unknown;
+  isOfficial?: unknown;
 }
 
 function text(value: unknown, field: string, max: number, required = false) {
@@ -67,6 +68,7 @@ export function buildSourceCreateInput(input: SourceInput): Prisma.IngestionSour
     keywords: normalizeKeywords(input.keywords),
     checkIntervalMinutes: interval,
     isEnabled: input.isEnabled === true,
+    isOfficial: input.isOfficial === true,
   };
 }
 
@@ -118,6 +120,11 @@ export function buildSourceUpdateInput(input: SourceInput): Prisma.IngestionSour
     if (typeof input.isEnabled !== 'boolean')
       throw new SourceValidationError('isEnabled must be boolean');
     data.isEnabled = input.isEnabled;
+  }
+  if (input.isOfficial !== undefined) {
+    if (typeof input.isOfficial !== 'boolean')
+      throw new SourceValidationError('isOfficial must be boolean');
+    data.isOfficial = input.isOfficial;
   }
   if (!Object.keys(data).length) throw new SourceValidationError('No source fields to update');
   return data;

@@ -16,6 +16,7 @@ interface SourceRow {
   priority: string;
   checkIntervalMinutes: number;
   isEnabled: boolean;
+  isOfficial: boolean;
   lastSuccessAt: string | null;
   lastFailureAt: string | null;
   consecutiveFailures: number;
@@ -57,6 +58,7 @@ export function SourceOperations({ sources, runs }: { sources: SourceRow[]; runs
       priority: form.get('priority'),
       checkIntervalMinutes: Number(form.get('checkIntervalMinutes')),
       isEnabled: form.get('isEnabled') === 'on',
+      isOfficial: form.get('isOfficial') === 'on',
       keywords: String(form.get('keywords') || '')
         .split(/[,\n]/)
         .map((item) => item.trim())
@@ -135,14 +137,24 @@ export function SourceOperations({ sources, runs }: { sources: SourceRow[]; runs
           </div>
         </div>
         <div className="mt-3 flex items-center justify-between">
-          <label className="flex items-center gap-2 text-xs text-text-secondary">
-            <input
-              type="checkbox"
-              name="isEnabled"
-              className="h-4 w-4 accent-[var(--color-accent)]"
-            />
-            {'\u521b\u5efa\u540e\u542f\u7528'}
-          </label>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="flex items-center gap-2 text-xs text-text-secondary">
+              <input
+                type="checkbox"
+                name="isEnabled"
+                className="h-4 w-4 accent-[var(--color-accent)]"
+              />
+              {'\u521b\u5efa\u540e\u542f\u7528'}
+            </label>
+            <label className="flex items-center gap-2 text-xs text-text-secondary">
+              <input
+                type="checkbox"
+                name="isOfficial"
+                className="h-4 w-4 accent-[var(--color-accent)]"
+              />
+              {'\u5b98\u65b9\u6765\u6e90'}
+            </label>
+          </div>
           <button
             type="submit"
             className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-bg-darker"
@@ -187,6 +199,7 @@ function SourceCard({ source, onSaved }: { source: SourceRow; onSaved: () => voi
         priority: form.get('priority'),
         checkIntervalMinutes: Number(form.get('checkIntervalMinutes')),
         isEnabled: form.get('isEnabled') === 'on',
+        isOfficial: form.get('isOfficial') === 'on',
       }),
     });
     const result = await response.json();
@@ -238,6 +251,15 @@ function SourceCard({ source, onSaved }: { source: SourceRow; onSaved: () => voi
         className={inputClass}
       />
       <div className="flex items-center justify-end gap-3">
+        <label className="flex items-center gap-2 text-xs text-text-secondary">
+          <input
+            type="checkbox"
+            name="isOfficial"
+            defaultChecked={source.isOfficial}
+            className="h-4 w-4 accent-[var(--color-accent)]"
+          />
+          {'\u5b98\u65b9'}
+        </label>
         <label className="flex items-center gap-2 text-xs text-text-secondary">
           <input
             type="checkbox"

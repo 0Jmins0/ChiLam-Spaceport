@@ -1,4 +1,6 @@
 import {
+  AdminNotificationSeverity,
+  AdminNotificationType,
   IngestionActorType,
   IngestionAssetAuthorization,
   IngestionAssetStatus,
@@ -9,6 +11,7 @@ import {
   IngestionSourceStatus,
   Prisma,
 } from '@/generated/prisma/client';
+import { getHongKongDayWindow, notifyActiveAdmins } from '@/lib/admin-notifications';
 import { prisma } from '@/lib/db';
 import {
   createDraftIdempotencyKey,
@@ -66,6 +69,101 @@ function draftHashes(draft: IngestionDraftV1) {
   };
 }
 
+async function dispatchIngestionNotifications(
+  submission: IngestionSubmissionV1,
+  result: AgentIngestionResult,
+) {
+  const source = await prisma.ingestionSource.findUnique({
+    where: { id: result.sourceId },
+    select: { id: true, name: true, isOfficial: true },
+  });
+  if (!source) return;
+
+  const createdByClientId = new Map(
+    result.createdDrafts.map((draft) => [draft.clientDraftId, draft.draftId]),
+  );
+  const official = source.isOfficial;
+  for (const candidate of submission.drafts) {
+    const draftId = createdByClientId.get(candidate.clientDraftId);
+    if (!draftId) continue;
+    if (candidate.exclusiveCandidate) {
+      await notifyActiveAdmins({
+        type: AdminNotificationType.EXCLUSIVE_DRAFT,
+        severity:
+          candidate.priority === 'S'
+            ? AdminNotificationSeverity.CRITICAL
+            : AdminNotificationSeverity.WARNING,
+        title: `独家候选：${candidate.originalTitle}`.slice(0, 160),
+        message: `来源 ${source.name} 提交了一条独家候选，需人工核实原始内容与证据。`,
+        dedupeKey: `exclusive-draft:${draftId}`,
+        draftId,
+        sourceId: source.id,
+        actionUrl: `/admin/review/${draftId}`,
+      });
+    }
+    if (official) {
+      await notifyActiveAdmins({
+        type: AdminNotificationType.OFFICIAL_DRAFT,
+        severity: AdminNotificationSeverity.WARNING,
+        title: `官方来源更新：${candidate.originalTitle}`.slice(0, 160),
+        message: `管理员已标记为官方的来源 ${source.name} 提交了新候选。`,
+        dedupeKey: `official-draft:${draftId}`,
+        draftId,
+        sourceId: source.id,
+        actionUrl: `/admin/review/${draftId}`,
+      });
+    }
+  }
+
+  if (submission.run.outcome === 'FAILED' || submission.run.outcome === 'INACCESSIBLE') {
+    await notifyActiveAdmins({
+      type: AdminNotificationType.SOURCE_FAILURE,
+      severity:
+        submission.run.outcome === 'INACCESSIBLE'
+          ? AdminNotificationSeverity.WARNING
+          : AdminNotificationSeverity.CRITICAL,
+      title: `采集渠道异常：${source.name}`,
+      message:
+        submission.run.errors?.[0]?.message ||
+        (submission.run.outcome === 'INACCESSIBLE' ? '渠道访问受限。' : '渠道采集失败。'),
+      dedupeKey: `source-failure:${result.runId}`,
+      sourceId: source.id,
+      actionUrl: '/admin/sources',
+    });
+  }
+
+  if (result.createdDrafts.length > 0) {
+    const pendingReview = await prisma.ingestionDraft.count({
+      where: {
+        status: {
+          in: [
+            IngestionDraftStatus.PENDING,
+            IngestionDraftStatus.IN_REVIEW,
+            IngestionDraftStatus.NEEDS_REVISION,
+            IngestionDraftStatus.PUBLISH_FAILED,
+          ],
+        },
+      },
+    });
+    const threshold = [100, 50, 20].find((value) => pendingReview >= value);
+    if (threshold) {
+      const { dateKey } = getHongKongDayWindow();
+      await notifyActiveAdmins({
+        type: AdminNotificationType.REVIEW_BACKLOG,
+        severity:
+          pendingReview >= 100
+            ? AdminNotificationSeverity.CRITICAL
+            : AdminNotificationSeverity.WARNING,
+        title: `待审核积压已达 ${pendingReview} 条`,
+        message: `当前待处理草稿达到 ${threshold} 条提醒阈值，请安排审核。`,
+        dedupeKey: `review-backlog:${dateKey}:${threshold}`,
+        actionUrl: '/admin/review',
+        metadata: { pendingReview, threshold },
+      });
+    }
+  }
+}
+
 export async function persistAgentSubmission(
   submission: IngestionSubmissionV1,
   context: AgentIngestionContext,
@@ -76,7 +174,7 @@ export async function persistAgentSubmission(
   }
   const actorType = context.adminId ? IngestionActorType.ADMIN : IngestionActorType.AGENT;
   try {
-    return await prisma.$transaction(
+    const result = await prisma.$transaction(
       async (tx) => {
         const source = await tx.ingestionSource.findUnique({
           where: { key: submission.run.sourceKey },
@@ -348,6 +446,10 @@ export async function persistAgentSubmission(
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 },
     );
+    await dispatchIngestionNotifications(submission, result).catch((error) => {
+      console.error('Failed to create ingestion notifications:', error);
+    });
+    return result;
   } catch (error) {
     if (
       retryCount < 2 &&

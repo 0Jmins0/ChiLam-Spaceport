@@ -42,7 +42,8 @@ export default async function AdminNotificationsPage({
   const raw = await searchParams;
   const type = parseType(first(raw.type));
   const read = parseRead(first(raw.read));
-  const page = Math.max(1, Number(first(raw.page)) || 1);
+  const rawPage = Number(first(raw.page));
+  const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
   const data = await listAdminNotifications(admin.adminId, { type, read, page, pageSize: 25 });
 
   return (

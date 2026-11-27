@@ -1,4 +1,6 @@
 import {
+  AdminNotificationSeverity,
+  AdminNotificationType,
   IngestionActorType,
   IngestionAuditAction,
   IngestionDraftStatus,
@@ -7,6 +9,7 @@ import {
   Prisma,
   UserRole,
 } from '@/generated/prisma/client';
+import { notifyActiveAdmins } from '@/lib/admin-notifications';
 import { prisma } from '@/lib/db';
 
 import {
@@ -611,6 +614,18 @@ export async function publishDraft(
     let compensationError: unknown;
     try {
       await markPublicationFailed(draftId, claim.publicationId, claim.claimedVersion, error);
+      await notifyActiveAdmins({
+        type: AdminNotificationType.PUBLISH_FAILURE,
+        severity: AdminNotificationSeverity.CRITICAL,
+        title: '资讯发布失败',
+        message: error instanceof Error ? error.message.slice(0, 2_000) : '未知发布错误',
+        dedupeKey: `publish-failure:${claim.publicationId}:${claim.claimedVersion}`,
+        draftId,
+        publicationId: claim.publicationId,
+        actionUrl: `/admin/review/${draftId}`,
+      }).catch((notificationError) => {
+        console.error('Failed to create publication failure notification:', notificationError);
+      });
     } catch (failedCompensation) {
       compensationError = failedCompensation;
     }
