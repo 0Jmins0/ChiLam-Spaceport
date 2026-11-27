@@ -1,10 +1,15 @@
 import Link from 'next/link';
 import { AdminNotificationType } from '@/generated/prisma/client';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
+import { DailyDigestPanel } from '@/components/admin/notifications/DailyDigestPanel';
 import { DigestButton } from '@/components/admin/notifications/DigestButton';
 import { NotificationFilters } from '@/components/admin/notifications/NotificationFilters';
 import { NotificationInbox } from '@/components/admin/notifications/NotificationInbox';
-import { listAdminNotifications, type NotificationReadFilter } from '@/lib/admin-notifications';
+import {
+  buildDailyDigestReport,
+  listAdminNotifications,
+  type NotificationReadFilter,
+} from '@/lib/admin-notifications';
 import { requireAdmin } from '../require-admin';
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -44,7 +49,10 @@ export default async function AdminNotificationsPage({
   const read = parseRead(first(raw.read));
   const rawPage = Number(first(raw.page));
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
-  const data = await listAdminNotifications(admin.adminId, { type, read, page, pageSize: 25 });
+  const [data, digest] = await Promise.all([
+    listAdminNotifications(admin.adminId, { type, read, page, pageSize: 25 }),
+    buildDailyDigestReport(),
+  ]);
 
   return (
     <>
@@ -54,6 +62,7 @@ export default async function AdminNotificationsPage({
         description="集中查看独家候选、审核积压、渠道异常、发布失败和管理员手动生成的真实数据日报。"
         actions={<DigestButton />}
       />
+      <DailyDigestPanel report={digest} />
       <NotificationFilters type={type} read={read} />
       <NotificationInbox
         items={data.items.map((item) => ({

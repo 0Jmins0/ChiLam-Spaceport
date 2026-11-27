@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { AdminNotificationType } from '../../src/generated/prisma/client';
 import {
   getHongKongDayWindow,
+  limitDailyDigestReportPayload,
+  normalizeDailyDigestExternalUrl,
   normalizeNotificationInput,
+  type DailyDigestReport,
 } from '../../src/lib/admin-notifications';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -109,4 +112,107 @@ test('日报只读取真实 ingestion 数据并使用每日去重键', () => {
   assert.match(source, /ingestionRun\.count/);
   assert.match(source, /dedupeKey:\s*`daily-digest:\$\{summary\.dateKey\}`/);
   assert.doesNotMatch(source, /Math\.random|mock|placeholder/i);
+});
+
+test('日报外链仅保留 http 和 https URL', () => {
+  assert.equal(
+    normalizeDailyDigestExternalUrl(' https://news.example.com/story?id=1 '),
+    'https://news.example.com/story?id=1',
+  );
+  assert.equal(
+    normalizeDailyDigestExternalUrl('http://example.com/item'),
+    'http://example.com/item',
+  );
+  assert.equal(normalizeDailyDigestExternalUrl('javascript:alert(1)'), null);
+  assert.equal(normalizeDailyDigestExternalUrl('data:text/html,test'), null);
+  assert.equal(normalizeDailyDigestExternalUrl('https://user:secret@example.com/item'), null);
+  assert.equal(normalizeDailyDigestExternalUrl('/relative/path'), null);
+});
+
+test('日报 metadata 限制每组条数、总条数和序列化体积', () => {
+  const sectionKeys = [
+    'exclusiveInterviews',
+    'officialAndSocial',
+    'latestNews',
+    'industryUpdates',
+    'mediaAssets',
+    'unverifiedLeads',
+    'duplicatesAndBackfill',
+    'sourceCoverage',
+  ] as const;
+  const report: DailyDigestReport = {
+    schemaVersion: '1.0',
+    dateKey: '2026-11-28',
+    generatedAt: '2026-11-28T04:00:00.000Z',
+    summary: {
+      dateKey: '2026-11-28',
+      addedToday: 80,
+      pendingReview: 12,
+      exclusiveDrafts: 3,
+      candidateAssets: 20,
+      publishedToday: 2,
+      publishFailures: 1,
+      sourceFailures: 1,
+    },
+    channelCoverage: {
+      configuredSources: 20,
+      enabledSources: 18,
+      sourcesSucceededToday: 12,
+      sourcesFailedToday: 2,
+      latestSuccessAt: '2026-11-28T03:00:00.000Z',
+    },
+    sections: sectionKeys.map((key) => ({
+      key,
+      title: key,
+      description: '真实数据库分组',
+      total: 10,
+      truncated: false,
+      items: Array.from({ length: 10 }, (_, index) => ({
+        id: `${key}-${index}`,
+        kind: 'DRAFT' as const,
+        title: `真实标题 ${index}`,
+        sourceName: '真实来源',
+        sourceUrl: `https://example.com/${key}/${index}`,
+        originalPublishedAt: '2026-11-28T01:00:00.000Z',
+        collectedAt: '2026-11-28T02:00:00.000Z',
+        summary: '摘要'.repeat(2_000),
+        classification: '新闻',
+        target: 'NEWS_ARTICLE',
+        reviewStatus: 'PENDING',
+        platform: 'WEB',
+        adminUrl: `/admin/review/${key}-${index}`,
+      })),
+    })),
+    limits: {
+      maxItemsPerSection: 4,
+      maxTotalItems: 32,
+      maxPayloadBytes: 48_000,
+      payloadBytes: 0,
+      payloadTruncated: false,
+    },
+  };
+
+  const limited = limitDailyDigestReportPayload(report);
+  assert.ok(limited.sections.every((section) => section.items.length <= 4));
+  assert.ok(limited.sections.reduce((sum, section) => sum + section.items.length, 0) <= 32);
+  assert.ok(limited.limits.payloadBytes <= 48_000);
+  assert.equal(limited.limits.payloadTruncated, true);
+});
+
+test('管理员日报页面实时读取受限报告并安全打开外链', () => {
+  const page = read('src/app/admin/notifications/page.tsx');
+  const panel = read('src/components/admin/notifications/DailyDigestPanel.tsx');
+  const service = read('src/lib/admin-notifications.ts');
+
+  assert.match(page, /await requireAdmin\(['"]\/admin\/notifications['"]\)/);
+  assert.match(page, /buildDailyDigestReport\(\)/);
+  assert.match(panel, /target=["']_blank["']/);
+  assert.match(panel, /rel=["']noopener noreferrer nofollow["']/);
+  assert.match(service, /MAX_DAILY_DIGEST_ITEMS_PER_SECTION\s*=\s*4/);
+  assert.match(service, /MAX_DAILY_DIGEST_ITEMS\s*=\s*32/);
+  assert.match(service, /MAX_DAILY_DIGEST_METADATA_BYTES\s*=\s*48_000/);
+  assert.match(service, /metadata:\s*toInputJsonValue\(\{ dailyDigest: report \}\)/);
+  assert.match(service, /IngestionVerificationStatus\.UNVERIFIED/);
+  assert.match(service, /IngestionVerificationStatus\.PARTIALLY_VERIFIED/);
+  assert.match(service, /IngestionVerificationStatus\.CONFLICTING/);
 });
