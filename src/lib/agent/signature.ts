@@ -17,7 +17,7 @@ export function hashAgentBody(body: string | Uint8Array): string {
 }
 
 export function createAgentCanonicalRequest(input: AgentSignatureInput): string {
-  if (!input.path.startsWith('/')) throw new Error('签名路径必须以 / 开头');
+  if (!input.path.startsWith('/')) throw new Error('Signature path must start with /');
   return [
     AGENT_SIGNATURE_VERSION,
     input.method.toUpperCase(),
@@ -29,7 +29,10 @@ export function createAgentCanonicalRequest(input: AgentSignatureInput): string 
   ].join('\n');
 }
 
-export function createAgentSignature(secret: string | Uint8Array, input: AgentSignatureInput): string {
+export function createAgentSignature(
+  secret: string | Uint8Array,
+  input: AgentSignatureInput,
+): string {
   return createHmac('sha256', secret).update(createAgentCanonicalRequest(input)).digest('hex');
 }
 

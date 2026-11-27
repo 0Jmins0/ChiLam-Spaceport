@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "1.0",
+  "submittedAt": "2026-11-27T08:30:00+08:00",
+  "run": {
+    "clientRunId": "manual-example-20261127-0830",
+    "sourceKey": "example-source",
+    "sourceName": "Example Source",
+    "collectorVersion": "news-radar/0.1.0",
+    "mode": "MANUAL_JSON",
+    "startedAt": "2026-11-27T08:25:00+08:00",
+    "finishedAt": "2026-11-27T08:30:00+08:00",
+    "outcome": "SUCCESS",
+    "discoveredCount": 1,
+    "duplicateCount": 0,
+    "failedCount": 0,
+    "checkpoint": "example-checkpoint"
+  },
+  "drafts": [
+    {
+      "clientDraftId": "draft-example-001",
+      "externalContentId": "example-001",
+      "sourceName": "Example Source",
+      "sourcePlatform": "WEB",
+      "originalTitle": "Example title for schema validation",
+      "originalUrl": "https://example.com/news/example-001",
+      "originalPublishedAt": "2026-11-27T08:00:00+08:00",
+      "collectedAt": "2026-11-27T08:26:00+08:00",
+      "language": "zh-Hant",
+      "rawText": "Synthetic example content. Replace it with verified public source text.",
+      "aiSummary": "Synthetic example summary for protocol testing only.",
+      "targetType": "NEWS_ARTICLE",
+      "priority": "B",
+      "exclusiveCandidate": false,
+      "tags": ["example"],
+      "assetIds": ["asset-example-001"],
+      "uncertainties": ["This record is synthetic and must not be published."]
+    }
+  ],
+  "assets": [
+    {
+      "clientAssetId": "asset-example-001",
+      "clientDraftId": "draft-example-001",
+      "type": "IMAGE",
+      "sourceUrl": "https://example.com/media/example-001.jpg",
+      "originalPageUrl": "https://example.com/news/example-001",
+      "discoveredAt": "2026-11-27T08:26:00+08:00",
+      "mimeType": "image/jpeg",
+      "width": 1600,
+      "height": 900,
+      "caption": "Synthetic candidate image metadata.",
+      "rightsStatus": "UNKNOWN",
+      "rightsNote": "Authorization has not been verified.",
+      "suggestedCover": true,
+      "sortOrder": 0
+    }
+  ]
+}
