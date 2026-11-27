@@ -1,7 +1,11 @@
 import { execFile } from 'node:child_process';
+import { statfs } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
+import { dirname, resolve } from 'node:path';
 
+import type { RadarConfig } from '#src/config';
 import { RadarDatabase } from '#src/database';
+import { readMaintenanceHealth, type MaintenanceHealth } from '#src/maintenance';
 import { JobQueue } from '#src/queue';
 import type { GpuMetrics, QueueDepth } from '#src/types';
 
@@ -13,11 +17,37 @@ export interface HealthSnapshot {
   status: 'ok' | 'degraded';
   timestamp: string;
   uptimeSeconds: number;
-  database: { path: string; writable: boolean };
+  database: { writable: boolean };
   ollama: { healthy: boolean; latencyMs: number };
   queues: QueueDepth[];
   gpu: GpuMetrics;
+  system: { diskFreeMb: number | null };
+  maintenance: MaintenanceHealth;
 }
+
+type DiskFreeReader = (databasePath: string) => Promise<number | null>;
+type MaintenanceReader = () => Promise<MaintenanceHealth>;
+
+async function defaultDiskFreeReader(databasePath: string): Promise<number | null> {
+  if (databasePath === ':memory:') return null;
+  try {
+    const stats = await statfs(dirname(resolve(databasePath)));
+    return Math.max(0, Math.floor((Number(stats.bavail) * Number(stats.bsize)) / 1024 / 1024));
+  } catch {
+    return null;
+  }
+}
+
+const unknownMaintenance = (): MaintenanceHealth => ({
+  status: 'unknown',
+  databaseCheck: 'unknown',
+  lastDatabaseCheckAt: null,
+  backup: 'unknown',
+  lastBackupAt: null,
+  lastBackupVerifiedAt: null,
+  cleanup: 'unknown',
+  lastCleanupAt: null,
+});
 
 export class NvidiaSmiGpuMetricsProvider implements GpuMetricsProvider {
   async read(): Promise<GpuMetrics> {
@@ -94,17 +124,35 @@ export class HealthService {
   private readonly queue: JobQueue;
   private readonly gpu: GpuMetricsProvider;
   private readonly ollamaHealth: () => Promise<boolean>;
+  private readonly diskFreeReader: DiskFreeReader;
+  private readonly maintenanceReader: MaintenanceReader;
+  private readonly minimumFreeDiskMb: number;
+  private readonly pendingAgeWarningSeconds: number;
 
   constructor(
     database: RadarDatabase,
     queue: JobQueue,
     gpu: GpuMetricsProvider,
     ollamaHealth: () => Promise<boolean>,
+    options: {
+      maintenance?: RadarConfig['maintenance'];
+      diskFreeReader?: DiskFreeReader;
+      maintenanceReader?: MaintenanceReader;
+    } = {},
   ) {
     this.database = database;
     this.queue = queue;
     this.gpu = gpu;
     this.ollamaHealth = ollamaHealth;
+    this.diskFreeReader = options.diskFreeReader ?? defaultDiskFreeReader;
+    this.maintenanceReader =
+      options.maintenanceReader ??
+      (options.maintenance
+        ? () => readMaintenanceHealth(options.maintenance!)
+        : async () => unknownMaintenance());
+    this.minimumFreeDiskMb = options.maintenance?.minimumFreeDiskMb ?? 0;
+    this.pendingAgeWarningSeconds =
+      options.maintenance?.pendingAgeWarningSeconds ?? Number.POSITIVE_INFINITY;
   }
 
   async snapshot(): Promise<HealthSnapshot> {
@@ -123,15 +171,36 @@ export class HealthService {
       ollamaLatencyMs = Math.max(0, Math.round(performance.now() - startedAt));
       return healthy;
     })();
-    const [gpu, ollamaHealthy] = await Promise.all([this.gpu.read(), ollamaCheck]);
+    const [gpu, ollamaHealthy, diskFreeMb, maintenance] = await Promise.all([
+      this.gpu.read(),
+      ollamaCheck,
+      this.diskFreeReader(this.database.path),
+      this.maintenanceReader(),
+    ]);
+    const queues = this.queue.depths();
+    const pendingOverdue = queues.some(
+      (queue) =>
+        queue.oldestPendingAgeSeconds !== null &&
+        queue.oldestPendingAgeSeconds > this.pendingAgeWarningSeconds,
+    );
+    const diskLow = diskFreeMb !== null && diskFreeMb < this.minimumFreeDiskMb;
     return {
-      status: writable && ollamaHealthy ? 'ok' : 'degraded',
+      status:
+        writable &&
+        ollamaHealthy &&
+        !pendingOverdue &&
+        !diskLow &&
+        maintenance.status !== 'degraded'
+          ? 'ok'
+          : 'degraded',
       timestamp: new Date().toISOString(),
       uptimeSeconds: Math.floor((Date.now() - this.startedAt) / 1000),
-      database: { path: this.database.path, writable },
+      database: { writable },
       ollama: { healthy: ollamaHealthy, latencyMs: ollamaLatencyMs },
-      queues: this.queue.depths(),
+      queues,
       gpu,
+      system: { diskFreeMb },
+      maintenance,
     };
   }
 }
@@ -142,12 +211,19 @@ function prometheus(snapshot: HealthSnapshot): string {
     `news_radar_up ${snapshot.status === 'ok' ? 1 : 0}`,
     '# TYPE news_radar_ollama_up gauge',
     `news_radar_ollama_up ${snapshot.ollama.healthy ? 1 : 0}`,
+    '# TYPE news_radar_disk_free_mib gauge',
+    `news_radar_disk_free_mib ${snapshot.system.diskFreeMb ?? 'NaN'}`,
+    '# TYPE news_radar_maintenance_ok gauge',
+    `news_radar_maintenance_ok ${snapshot.maintenance.status === 'healthy' ? 1 : 0}`,
   ];
   for (const queue of snapshot.queues) {
     lines.push(`news_radar_queue_pending{queue="${queue.queue}"} ${queue.pending}`);
     lines.push(`news_radar_queue_running{queue="${queue.queue}"} ${queue.running}`);
     lines.push(`news_radar_queue_retry{queue="${queue.queue}"} ${queue.retry}`);
     lines.push(`news_radar_queue_dead{queue="${queue.queue}"} ${queue.dead}`);
+    lines.push(
+      `news_radar_queue_oldest_pending_age_seconds{queue="${queue.queue}"} ${queue.oldestPendingAgeSeconds ?? 'NaN'}`,
+    );
   }
   if (snapshot.gpu.available) {
     lines.push(`news_radar_gpu_utilization_percent ${snapshot.gpu.utilizationPercent ?? 0}`);

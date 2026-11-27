@@ -1,6 +1,3 @@
-import { statfs } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
-
 import type { AgentClient } from '#src/agent-client';
 import type { RadarConfig } from '#src/config';
 import type { HealthService, HealthSnapshot } from '#src/metrics';
@@ -37,16 +34,6 @@ type DiskFreeReader = (databasePath: string) => Promise<number | null>;
 type ReadinessReader = (
   config: Pick<RadarConfig['ollama'], 'baseUrl' | 'defaultModel' | 'fallbackModel'>,
 ) => OllamaReadinessStatus | null;
-
-async function defaultDiskFreeReader(databasePath: string): Promise<number | null> {
-  if (databasePath === ':memory:') return null;
-  try {
-    const stats = await statfs(dirname(resolve(databasePath)));
-    return Math.max(0, Math.floor((Number(stats.bavail) * Number(stats.bsize)) / 1024 / 1024));
-  } catch {
-    return null;
-  }
-}
 
 function queuePending(snapshot: HealthSnapshot, queue: string): number {
   const depth = snapshot.queues.find((item) => item.queue === queue);
@@ -89,7 +76,7 @@ export class HeartbeatRuntime {
     this.config = config;
     this.agent = agent;
     this.health = health;
-    this.diskFreeReader = options.diskFreeReader ?? defaultDiskFreeReader;
+    this.diskFreeReader = options.diskFreeReader ?? (async () => null);
     this.memoryReader = options.memoryReader ?? (() => process.memoryUsage().rss);
     this.workerVersion = options.workerVersion ?? '0.1.0';
     this.readinessReader = options.readinessReader ?? getCachedOllamaReadiness;
@@ -108,10 +95,9 @@ export class HeartbeatRuntime {
   }
 
   async buildPayload(): Promise<HeartbeatPayload> {
-    const [snapshot, diskFreeMb] = await Promise.all([
-      this.health.snapshot(),
-      this.diskFreeReader(this.config.databasePath),
-    ]);
+    const snapshot = await this.health.snapshot();
+    const overrideDiskFreeMb = await this.diskFreeReader(this.config.databasePath);
+    const diskFreeMb = overrideDiskFreeMb ?? snapshot.system.diskFreeMb;
     const processRss = this.memoryReader();
     const readiness = this.readinessReader(this.config.ollama);
     const ollamaReady = snapshot.ollama.healthy && readiness?.ready === true;
@@ -148,7 +134,7 @@ export class HeartbeatRuntime {
           : null,
         diskFreeMb,
       },
-      lastError: this.lastError,
+      lastError: this.lastError ?? operationalAlert(snapshot),
     };
   }
 
@@ -174,4 +160,21 @@ export class HeartbeatRuntime {
       return false;
     }
   }
+}
+
+function operationalAlert(snapshot: HealthSnapshot): string | null {
+  const oldestPendingAgeSeconds = snapshot.queues.reduce<number | null>((oldest, queue) => {
+    if (queue.oldestPendingAgeSeconds === null) return oldest;
+    return oldest === null
+      ? queue.oldestPendingAgeSeconds
+      : Math.max(oldest, queue.oldestPendingAgeSeconds);
+  }, null);
+  const alerts: string[] = [];
+  if (snapshot.maintenance.status === 'degraded') {
+    alerts.push(`maintenance=${snapshot.maintenance.backup}/${snapshot.maintenance.databaseCheck}`);
+  }
+  if (snapshot.status === 'degraded' && oldestPendingAgeSeconds !== null) {
+    alerts.push(`oldest_pending_age_seconds=${oldestPendingAgeSeconds}`);
+  }
+  return alerts.length ? alerts.join(';').slice(0, 500) : null;
 }

@@ -36,6 +36,16 @@
     "enabled": false,
     "intervalMs": 60000
   },
+  "maintenance": {
+    "backupDirectory": "./data/backups",
+    "successfulQueueRetentionDays": 30,
+    "metricsRetentionDays": 30,
+    "deadLetterRetentionDays": 90,
+    "backupRetentionDays": 30,
+    "backupOverdueHours": 48,
+    "minimumFreeDiskMb": 2048,
+    "pendingAgeWarningSeconds": 3600
+  },
   "feeds": {
     "lookbackDays": 7,
     "schedulerIntervalMs": 30000,

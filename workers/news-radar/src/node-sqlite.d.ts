@@ -13,9 +13,32 @@ declare module 'node:sqlite' {
   }
 
   export class DatabaseSync {
-    constructor(location: string | Buffer | URL);
+    constructor(
+      location: string | Buffer | URL,
+      options?: {
+        open?: boolean;
+        readOnly?: boolean;
+        enableForeignKeyConstraints?: boolean;
+        enableDoubleQuotedStringLiterals?: boolean;
+        allowExtension?: boolean;
+        timeout?: number;
+        readBigInts?: boolean;
+        returnArrays?: boolean;
+      },
+    );
     close(): void;
     exec(sql: string): void;
     prepare(sql: string): StatementSync;
   }
+
+  export function backup(
+    sourceDb: DatabaseSync,
+    path: string | Buffer | URL,
+    options?: {
+      source?: string;
+      target?: string;
+      rate?: number;
+      progress?: (progress: { totalPages: number; remainingPages: number }) => void;
+    },
+  ): Promise<void>;
 }

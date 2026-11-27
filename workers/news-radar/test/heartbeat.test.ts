@@ -44,13 +44,27 @@ test('maps health data to heartbeat-v1 without exposing local paths or credentia
     status: 'degraded',
     timestamp: '2026-11-27T08:00:00.000Z',
     uptimeSeconds: 123,
-    database: { path: 'D:\\private\\news-radar.sqlite', writable: true },
+    database: { writable: true },
     ollama: { healthy: false, latencyMs: 42 },
     queues: [
-      { queue: 'fetch_job', pending: 2, running: 1, retry: 3, dead: 1 },
-      { queue: 'ai_job', pending: 4, running: 0, retry: 5, dead: 2 },
-      { queue: 'outbox', pending: 6, running: 0, retry: 7, dead: 3 },
-      { queue: 'asset_job', pending: 8, running: 0, retry: 9, dead: 4 },
+      {
+        queue: 'fetch_job',
+        pending: 2,
+        running: 1,
+        retry: 3,
+        dead: 1,
+        oldestPendingAgeSeconds: 120,
+      },
+      { queue: 'ai_job', pending: 4, running: 0, retry: 5, dead: 2, oldestPendingAgeSeconds: 240 },
+      { queue: 'outbox', pending: 6, running: 0, retry: 7, dead: 3, oldestPendingAgeSeconds: 360 },
+      {
+        queue: 'asset_job',
+        pending: 8,
+        running: 0,
+        retry: 9,
+        dead: 4,
+        oldestPendingAgeSeconds: 480,
+      },
     ],
     gpu: {
       available: true,
@@ -60,6 +74,17 @@ test('maps health data to heartbeat-v1 without exposing local paths or credentia
       memoryUsedMiB: 2_048,
       utilizationPercent: 25,
       temperatureCelsius: 50,
+    },
+    system: { diskFreeMb: 123_456 },
+    maintenance: {
+      status: 'degraded',
+      databaseCheck: 'ok',
+      lastDatabaseCheckAt: '2026-11-27T07:00:00.000Z',
+      backup: 'overdue',
+      lastBackupAt: '2026-11-25T00:00:00.000Z',
+      lastBackupVerifiedAt: '2026-11-25T00:00:01.000Z',
+      cleanup: 'planned',
+      lastCleanupAt: '2026-11-27T06:00:00.000Z',
     },
   };
   let submitted: unknown;
@@ -102,6 +127,7 @@ test('maps health data to heartbeat-v1 without exposing local paths or credentia
     diskFreeMb: 123_456,
   });
   assert.deepEqual(payload.ollama, { healthy: false, model: null, latencyMs: 42 });
+  assert.equal(payload.lastError, 'maintenance=overdue/ok;oldest_pending_age_seconds=480');
   assert.doesNotMatch(serialized, /qwen3\.5:4b/);
   assert.doesNotMatch(serialized, /news-radar\.sqlite|secret-driver-detail|private/i);
 });
@@ -111,10 +137,21 @@ test('reports the active model only after readiness confirms the default model',
     status: 'ok',
     timestamp: '2026-11-27T08:00:00.000Z',
     uptimeSeconds: 1,
-    database: { path: ':memory:', writable: true },
+    database: { writable: true },
     ollama: { healthy: true, latencyMs: 5 },
     queues: [],
     gpu: { available: false },
+    system: { diskFreeMb: null },
+    maintenance: {
+      status: 'healthy',
+      databaseCheck: 'ok',
+      lastDatabaseCheckAt: '2026-11-27T07:00:00.000Z',
+      backup: 'ok',
+      lastBackupAt: '2026-11-27T07:00:00.000Z',
+      lastBackupVerifiedAt: '2026-11-27T07:00:01.000Z',
+      cleanup: 'unknown',
+      lastCleanupAt: null,
+    },
   };
   const runtime = new HeartbeatRuntime(
     config(),

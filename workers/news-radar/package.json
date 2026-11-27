@@ -13,6 +13,11 @@
     "start": "node src/index.ts start",
     "migrate": "node src/index.ts migrate",
     "health": "node src/index.ts health",
+    "database-check": "node src/index.ts database-check",
+    "backup": "node src/index.ts backup",
+    "verify-backup": "node src/index.ts verify-backup",
+    "cleanup-plan": "node src/index.ts cleanup-plan",
+    "cleanup-apply": "node src/index.ts cleanup-apply",
     "test": "node --test --test-concurrency=1 test/*.test.ts"
   }
 }

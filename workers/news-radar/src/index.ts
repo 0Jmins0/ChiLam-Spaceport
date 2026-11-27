@@ -5,6 +5,14 @@ import { loadConfig } from '#src/config';
 import { RadarDatabase } from '#src/database';
 import { HealthService, NvidiaSmiGpuMetricsProvider } from '#src/metrics';
 import { HeartbeatRuntime } from '#src/heartbeat';
+import {
+  applyCleanup,
+  checkDatabase,
+  createBackup,
+  planCleanup,
+  recordCleanupPlan,
+  verifyBackup,
+} from '#src/maintenance';
 import { OllamaProvider } from '#src/ollama';
 import { JobQueue } from '#src/queue';
 import { RssAtomAdapter } from '#src/rss-atom';
@@ -28,10 +36,48 @@ async function main(): Promise<void> {
   }
 
   if (command === 'health') {
-    const health = new HealthService(database, queue, new NvidiaSmiGpuMetricsProvider(), () =>
-      ollama.isHealthy(),
+    const health = new HealthService(
+      database,
+      queue,
+      new NvidiaSmiGpuMetricsProvider(),
+      () => ollama.isHealthy(),
+      { maintenance: config.maintenance },
     );
     console.log(JSON.stringify(await health.snapshot(), null, 2));
+    database.close();
+    return;
+  }
+
+  if (command === 'database-check') {
+    const result = await checkDatabase(database, config.maintenance);
+    console.log(JSON.stringify(result, null, 2));
+    database.close();
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'backup') {
+    console.log(JSON.stringify(await createBackup(database, config.maintenance), null, 2));
+    database.close();
+    return;
+  }
+
+  if (command === 'verify-backup') {
+    console.log(JSON.stringify(await verifyBackup(config.maintenance, process.argv[3]), null, 2));
+    database.close();
+    return;
+  }
+
+  if (command === 'cleanup-plan') {
+    const plan = await planCleanup(database, config.maintenance);
+    await recordCleanupPlan(config.maintenance, plan);
+    console.log(JSON.stringify({ ...plan, applied: false }, null, 2));
+    database.close();
+    return;
+  }
+
+  if (command === 'cleanup-apply') {
+    console.log(JSON.stringify(await applyCleanup(database, config.maintenance, true), null, 2));
     database.close();
     return;
   }

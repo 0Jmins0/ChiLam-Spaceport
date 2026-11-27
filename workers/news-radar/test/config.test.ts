@@ -50,6 +50,16 @@ test('loads Windows UTF-8 BOM configuration files', () => {
     assert.equal(loaded.agent.assetAcquirePathTemplate, '/api/agent/v1/assets/{id}/acquire');
     assert.deepEqual(loaded.remoteConfig, { enabled: false, refreshIntervalMs: 300_000 });
     assert.deepEqual(loaded.heartbeat, { enabled: false, intervalMs: 60_000 });
+    assert.deepEqual(loaded.maintenance, {
+      backupDirectory: './data/backups',
+      successfulQueueRetentionDays: 30,
+      metricsRetentionDays: 30,
+      deadLetterRetentionDays: 90,
+      backupRetentionDays: 30,
+      backupOverdueHours: 48,
+      minimumFreeDiskMb: 2_048,
+      pendingAgeWarningSeconds: 3_600,
+    });
     assert.equal(loaded.assetPromotion.enabled, false);
     assert.equal(loaded.assetPromotion.downloadTimeoutMs, 60_000);
     assert.equal(loaded.assetPromotion.maxDownloadRedirects, 3);
@@ -224,6 +234,59 @@ test('requires a feed lookback window between 1 and 30 days', () => {
     value.feeds.lookbackDays = 0;
     writeFileSync(path, JSON.stringify(value), 'utf8');
     assert.throws(() => loadConfig(path), /positive integer/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('validates maintenance retention and monitoring boundaries', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'news-radar-config-'));
+  const path = join(directory, 'config.json');
+  const value = {
+    databasePath: './data/test.sqlite',
+    workerId: 'worker-1',
+    pollIntervalMs: 1000,
+    leaseTimeoutMs: 300000,
+    metrics: { host: '127.0.0.1', port: 9464 },
+    ollama: {
+      baseUrl: 'http://127.0.0.1:11434',
+      defaultModel: 'qwen3.5:4b',
+      fallbackModel: 'qwen3:8b',
+      contextTokens: 4096,
+      timeoutMs: 120000,
+      maxAttemptsPerModel: 2,
+    },
+    agent: {
+      baseUrl: 'http://127.0.0.1:3000',
+      ingestPath: '/api/agent/v1/ingest',
+      keyId: 'key-1',
+      secretEnv: 'NEWS_RADAR_AGENT_SECRET',
+      timeoutMs: 30000,
+    },
+    maintenance: {
+      backupDirectory: './backups',
+      successfulQueueRetentionDays: 0,
+      metricsRetentionDays: 30,
+      deadLetterRetentionDays: 90,
+      backupRetentionDays: 30,
+      backupOverdueHours: 48,
+      minimumFreeDiskMb: 2048,
+      pendingAgeWarningSeconds: 3600,
+    },
+  };
+  try {
+    writeFileSync(path, JSON.stringify(value), 'utf8');
+    assert.throws(
+      () => loadConfig(path),
+      /successfulQueueRetentionDays must be a positive integer/,
+    );
+    value.maintenance.successfulQueueRetentionDays = 3651;
+    writeFileSync(path, JSON.stringify(value), 'utf8');
+    assert.throws(() => loadConfig(path), /cannot exceed 3650/);
+    value.maintenance.successfulQueueRetentionDays = 30;
+    value.maintenance.backupDirectory = ' ';
+    writeFileSync(path, JSON.stringify(value), 'utf8');
+    assert.throws(() => loadConfig(path), /backupDirectory is required/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

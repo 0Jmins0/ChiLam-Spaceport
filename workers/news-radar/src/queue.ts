@@ -257,19 +257,29 @@ export class JobQueue {
     return Number(result.changes);
   }
 
-  depths(): QueueDepth[] {
+  depths(now = new Date()): QueueDepth[] {
     return QUEUE_NAMES.map((queue) => {
       const rows = this.database.connection
         .prepare(`SELECT status, COUNT(*) AS count FROM ${queue} GROUP BY status`)
         .all() as Array<{ status: QueueJob['status']; count: number }>;
       const count = (status: QueueJob['status']) =>
         Number(rows.find((row) => row.status === status)?.count ?? 0);
+      const oldest = this.database.connection
+        .prepare(
+          `SELECT MIN(created_at) AS created_at FROM ${queue}
+           WHERE status IN ('PENDING', 'RETRY')`,
+        )
+        .get() as { created_at: string | null };
+      const oldestTime = oldest.created_at ? new Date(oldest.created_at).getTime() : Number.NaN;
       return {
         queue,
         pending: count('PENDING'),
         running: count('RUNNING'),
         retry: count('RETRY'),
         dead: count('DEAD'),
+        oldestPendingAgeSeconds: Number.isFinite(oldestTime)
+          ? Math.max(0, Math.floor((now.getTime() - oldestTime) / 1000))
+          : null,
       };
     });
   }

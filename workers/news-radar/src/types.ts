@@ -40,6 +40,7 @@ export interface QueueDepth {
   running: number;
   retry: number;
   dead: number;
+  oldestPendingAgeSeconds: number | null;
 }
 
 export interface GpuMetrics {

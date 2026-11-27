@@ -47,6 +47,16 @@ export interface RadarConfig {
     enabled: boolean;
     intervalMs: number;
   };
+  maintenance: {
+    backupDirectory: string;
+    successfulQueueRetentionDays: number;
+    metricsRetentionDays: number;
+    deadLetterRetentionDays: number;
+    backupRetentionDays: number;
+    backupOverdueHours: number;
+    minimumFreeDiskMb: number;
+    pendingAgeWarningSeconds: number;
+  };
   assetPromotion: {
     enabled: boolean;
     cacheRoot: string;
@@ -80,6 +90,12 @@ function requirePositiveInteger(value: unknown, name: string): number {
   return Number(value);
 }
 
+function boundedPositiveInteger(value: unknown, name: string, maximum: number): number {
+  const parsed = requirePositiveInteger(value, name);
+  if (parsed > maximum) throw new Error(`${name} cannot exceed ${maximum}`);
+  return parsed;
+}
+
 export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.json'): RadarConfig {
   const configPath = resolve(path);
   const raw = readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '');
@@ -102,6 +118,16 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
   parsed.feeds.lookbackDays ??= 7;
   parsed.remoteConfig ??= { enabled: false, refreshIntervalMs: 300_000 };
   parsed.heartbeat ??= { enabled: false, intervalMs: 60_000 };
+  parsed.maintenance ??= {
+    backupDirectory: './data/backups',
+    successfulQueueRetentionDays: 30,
+    metricsRetentionDays: 30,
+    deadLetterRetentionDays: 90,
+    backupRetentionDays: 30,
+    backupOverdueHours: 48,
+    minimumFreeDiskMb: 2_048,
+    pendingAgeWarningSeconds: 3_600,
+  };
   parsed.assetPromotion ??= {
     enabled: false,
     cacheRoot: './cache/private-assets',
@@ -215,6 +241,44 @@ export function loadConfig(path = process.env.NEWS_RADAR_CONFIG ?? './config.jso
   parsed.heartbeat.intervalMs = requirePositiveInteger(
     parsed.heartbeat.intervalMs,
     'heartbeat.intervalMs',
+  );
+  if (!parsed.maintenance.backupDirectory.trim()) {
+    throw new Error('maintenance.backupDirectory is required');
+  }
+  parsed.maintenance.successfulQueueRetentionDays = boundedPositiveInteger(
+    parsed.maintenance.successfulQueueRetentionDays,
+    'maintenance.successfulQueueRetentionDays',
+    3_650,
+  );
+  parsed.maintenance.metricsRetentionDays = boundedPositiveInteger(
+    parsed.maintenance.metricsRetentionDays,
+    'maintenance.metricsRetentionDays',
+    3_650,
+  );
+  parsed.maintenance.deadLetterRetentionDays = boundedPositiveInteger(
+    parsed.maintenance.deadLetterRetentionDays,
+    'maintenance.deadLetterRetentionDays',
+    3_650,
+  );
+  parsed.maintenance.backupRetentionDays = boundedPositiveInteger(
+    parsed.maintenance.backupRetentionDays,
+    'maintenance.backupRetentionDays',
+    3_650,
+  );
+  parsed.maintenance.backupOverdueHours = boundedPositiveInteger(
+    parsed.maintenance.backupOverdueHours,
+    'maintenance.backupOverdueHours',
+    24 * 365,
+  );
+  parsed.maintenance.minimumFreeDiskMb = boundedPositiveInteger(
+    parsed.maintenance.minimumFreeDiskMb,
+    'maintenance.minimumFreeDiskMb',
+    10_000_000,
+  );
+  parsed.maintenance.pendingAgeWarningSeconds = boundedPositiveInteger(
+    parsed.maintenance.pendingAgeWarningSeconds,
+    'maintenance.pendingAgeWarningSeconds',
+    365 * 24 * 60 * 60,
   );
   if (typeof parsed.assetPromotion.enabled !== 'boolean') {
     throw new Error('assetPromotion.enabled must be a boolean');

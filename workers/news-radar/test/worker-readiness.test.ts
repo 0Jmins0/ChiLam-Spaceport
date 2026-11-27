@@ -46,6 +46,16 @@ function config(): RadarConfig {
     },
     remoteConfig: { enabled: false, refreshIntervalMs: 300_000 },
     heartbeat: { enabled: false, intervalMs: 60_000 },
+    maintenance: {
+      backupDirectory: './test-backups',
+      successfulQueueRetentionDays: 30,
+      metricsRetentionDays: 30,
+      deadLetterRetentionDays: 90,
+      backupRetentionDays: 30,
+      backupOverdueHours: 48,
+      minimumFreeDiskMb: 2_048,
+      pendingAgeWarningSeconds: 3_600,
+    },
     assetPromotion: {
       enabled: false,
       cacheRoot: './test-cache',

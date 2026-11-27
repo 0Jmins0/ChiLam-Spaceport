@@ -67,6 +67,7 @@ export class NewsRadarWorker {
       this.queue,
       new NvidiaSmiGpuMetricsProvider(),
       () => this.ollama.isHealthy(),
+      { maintenance: this.config.maintenance },
     );
     const rssAi = new RssAiOrchestrator(ollama, queue);
     this.registerProcessor('ai_job', async (job) => {

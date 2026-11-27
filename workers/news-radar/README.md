@@ -23,6 +23,8 @@ Windows 本地资讯采编 Worker 骨架。运行时要求 Node.js 24，默认�
 - 串行媒体晋升执行器：签名轮询命令、私有缓存复核、流式 PUT 和签名完成回报。
 - 可选远程运行配置：签名读取后台已启用且已验证的 RSS/Atom 来源，本地来源按 `key` 合并，远程配置覆盖同名来源。
 - 可选后台心跳：立即并按配置周期上报 Ollama、GPU、队列、进程内存和数据库所在磁盘剩余空间，不上报数据库路径或机器凭证。
+- SQLite 在线运维：使用 Node.js `node:sqlite` 原生 `backup()` 写入 `.partial`，通过 `integrity_check`、`foreign_key_check`、`user_version` 后原子重命名，并生成 SHA-256 manifest。
+- 本机健康监控包含各队列最老待处理任务年龄、数据库磁盘剩余空间和维护状态；`/health` 不返回数据库或备份目录的本地路径。
 - 每次 RSS/Atom 抓取尝试都会经现有 `outbox` 提交 run-only ingestion v1 运行记录；成功、访问受限和失败分别记录，且不具备发布能力。
 
 RSS/Atom 来源只从 `config.json` 或 SQLite `source_state.metadata_json` 读取，代码不包含媒体名称、账号或 Feed 地址。配置示例默认禁用占位来源，管理员验证真实来源后才能启用。
@@ -37,6 +39,7 @@ src/
   database.ts       SQLite 连接、WAL 和迁移
   dedupe.ts         URL/哈希去重
   feed-parser.ts     零依赖 RSS 2.0 / Atom 常见字段解析
+  maintenance.ts     SQLite 检查、在线备份、校验和保留策略
   metrics.ts        健康、积压和 GPU 指标
   ollama.ts         串行 Ollama Provider
   presigned-upload.ts 严格 requiredHeaders 的无重定向 PUT
@@ -77,6 +80,19 @@ $env:NEWS_RADAR_CONFIG = 'D:\Workspace\ChiLam-Spaceport\workers\news-radar\confi
 
 `heartbeat.enabled` 默认关闭。启用后，Worker 启动时立即向 `agent.heartbeatPath` 发送 `heartbeat-v1`，之后按 `heartbeat.intervalMs` 重复。心跳失败只记录脱敏且有长度上限的错误，不停止 fetch、AI、outbox 或 asset 队列；进程停止时会清理定时器。
 
+`maintenance` 控制本地 SQLite 运维和健康阈值：
+
+- `backupDirectory`：备份、manifest 和无路径维护状态文件的目录，默认 `./data/backups`；
+- `successfulQueueRetentionDays`：仅清理 `SUCCEEDED` 队列历史，默认 30 天；`PENDING`、`RUNNING`、`RETRY` 和 `DEAD` 不会被该策略删除；
+- `metricsRetentionDays`：`run_metric` 保留天数，默认 30 天；
+- `deadLetterRetentionDays`：`dead_letter` 保留天数，默认 90 天；
+- `backupRetentionDays`：已完成且带有效 manifest 的旧备份保留天数，默认 30 天，并始终保留最新一份；
+- `backupOverdueHours`：最近成功备份超过该时间后，健康状态降级，默认 48 小时；
+- `minimumFreeDiskMb`：数据库所在磁盘低于该值时健康状态降级，默认 2048 MiB；
+- `pendingAgeWarningSeconds`：任一队列最老 `PENDING`/`RETRY` 任务超过该年龄时健康状态降级，默认 3600 秒。
+
+清理策略从不自动删除 `assetPromotion.cacheRoot` 下的候选素材。素材缓存只能在服务端最终状态得到确认后，由独立、可审计的流程处理。
+
 启动时配置会同步到 `source_state`。也可以由受控管理流程直接写入 `source_state`，但 `metadata_json` 必须包含 `adapter: "RSS_ATOM"`、URL、启用状态、间隔、超时和单次条目上限。`nextCheckAt`、最近结果、HTTP 状态、ETag、Last-Modified 和 checkpoint 由 Worker 维护，不应由采集内容覆盖。
 
 采集器只下载 Feed 本身，不自动抓取条目正文，不提交 Cookie、登录凭证，不绕过验证码、付费墙或访问控制。HTTP `401`、`403`、`407`、`451` 以及返回 HTML 的 Feed 入口记录为 `ACCESS_RESTRICTED`；HTTP `204`、空增量和 `304` 记录为无更新，不与访问受限混淆。ingestion v1 暂无 `NO_UPDATE` outcome，因此 `204`/`304` 的 run-only 记录使用 `SUCCESS` 且三个计数均为 0；来源已禁用时，残留 fetch job 只在本地结束，不提交运行记录，避免把服务端来源状态重新标记为成功。
@@ -107,8 +123,23 @@ Feed 媒体发现只解析条目内公开声明的元数据，不请求候选 UR
 node src/index.ts migrate
 node src/index.ts start
 node src/index.ts health
+node src/index.ts database-check
+node src/index.ts backup
+node src/index.ts verify-backup
+node src/index.ts cleanup-plan
+node src/index.ts cleanup-apply
 node --test --test-concurrency=1 test/*.test.ts
 ```
+
+### SQLite 运维命令
+
+- `database-check`：检查当前数据库完整性、外键和 schema 版本，失败时设置非零退出码。
+- `backup`：在线备份当前 WAL 数据库。只有 `.partial` 通过完整性、外键和 schema 版本检查后才会成为正式 `.sqlite`，随后写入包含文件名、字节数、SHA-256、版本和时间的 manifest。
+- `verify-backup [manifest-file]`：重新验证指定 manifest；省略文件名时验证最新备份。参数只接受配置备份目录内的 basename，不能读取任意路径。
+- `cleanup-plan`：只输出将清理的成功队列行数、旧指标、旧死信和旧备份文件名，不删除数据。
+- `cleanup-apply`：显式执行与最新计算结果相同边界的清理。建议先人工审阅 `cleanup-plan`，并避免与另一维护命令并发运行。
+
+计划任务建议按以下顺序执行：每天 `database-check`，每天或每次重要配置变更后 `backup`，定期 `verify-backup`，先审阅 `cleanup-plan` 后再单独安排 `cleanup-apply`。这些命令不访问 Ollama、Agent API 或外部网络。
 
 也可以前台运行：
 
@@ -146,6 +177,7 @@ node --test --test-concurrency=1 test/*.test.ts
 - `NEWS_RADAR_AGENT_SECRET` 已通过受保护的服务环境提供，未出现在命令行和仓库文件中；
 - Ollama 在无人登录状态下能够启动，并仍只监听 `127.0.0.1:11434`；
 - 服务恢复策略、日志轮转、磁盘配额和数据库备份已单独配置。
+- Windows 任务计划程序或服务包装器只调用上述独立运维命令；不要把 `cleanup-apply` 与 Worker 启动参数混在同一条无人审核的命令中。
 
 ## 安全边界
 
