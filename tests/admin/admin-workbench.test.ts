@@ -91,3 +91,16 @@ test('publish endpoint requires admin and uses the idempotent publication servic
   assert.match(service, /STALE_PUBLICATION_MS/);
   assert.match(service, /STALE_CLAIM/);
 });
+
+test('集中审计页面只读查询审计表并支持枚举筛选与分页', () => {
+  const navigation = read('src/components/admin/admin-navigation.ts');
+  const page = read('src/app/admin/audit/page.tsx');
+
+  assert.match(navigation, /href: ['"]\/admin\/audit['"]/);
+  assert.match(page, /prisma\.ingestionAudit\.findMany/);
+  assert.match(page, /IngestionAuditAction/);
+  assert.match(page, /IngestionActorType/);
+  assert.match(page, /skip: \(page - 1\) \* PAGE_SIZE/);
+  assert.match(page, /take: PAGE_SIZE/);
+  assert.doesNotMatch(page, /ingestionAudit\.(create|update|delete)/);
+});
