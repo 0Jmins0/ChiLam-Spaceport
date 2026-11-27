@@ -50,11 +50,10 @@ export default async function UpdatesPage({
   const sightingType = params.sightingType;
   const page = Number(params.page) || 1;
 
-  const [counts, categoryStates, filterOptions, allFilterOptions] = await Promise.all([
+  const [counts, categoryStates, filterOptions] = await Promise.all([
     getUpdateCounts(),
     getUpdateCategoryStates(),
     getUpdateFilterOptions(),
-    getUpdateFilterOptions({ includeHidden: true }),
   ]);
   const rootVisible = categoryStates.find((category) => category.key === 'root')?.isVisible ?? true;
   const activeTabState = categoryStates.find((category) => category.key === tab);
@@ -190,8 +189,8 @@ export default async function UpdatesPage({
         categoryStates={categoryStates.filter((category) => category.key !== 'root')}
         platformFilters={filterOptions.platforms}
         sightingTypeFilters={filterOptions.sightingTypes}
-        allPlatformFilters={allFilterOptions.platforms}
-        allSightingTypeFilters={allFilterOptions.sightingTypes}
+        allPlatformFilters={filterOptions.platforms}
+        allSightingTypeFilters={filterOptions.sightingTypes}
         className="mb-8"
       />
       <UpdatesAdminPanel currentTab={tab} />

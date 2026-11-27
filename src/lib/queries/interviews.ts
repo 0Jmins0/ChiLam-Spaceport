@@ -67,8 +67,8 @@ export async function getInterviews(options?: {
 
 // 访谈详情（通过 slug 查询）
 export async function getInterviewBySlug(slug: string): Promise<InterviewDetail | null> {
-  const raw = await prisma.interview.findUnique({
-    where: { slug },
+  const raw = await prisma.interview.findFirst({
+    where: { slug, isVisible: true },
     include: {
       tags: tagSelect,
       coverImage: { select: { url: true } },

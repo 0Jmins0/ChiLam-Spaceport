@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { verifyAdmin } from '@/lib/auth';
+import { ModerationStatus } from '@/generated/prisma/client';
 
 // GET - 获取单条动态（尝试三个表）
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -8,20 +9,20 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const { id } = await params;
 
     // 尝试从三个表查找
-    const socialPost = await prisma.socialPost.findUnique({
-      where: { id },
+    const socialPost = await prisma.socialPost.findFirst({
+      where: { id, isVisible: true },
       include: { tags: { select: { name: true, slug: true } } },
     });
     if (socialPost) return NextResponse.json({ data: socialPost, type: 'social' });
 
-    const newsArticle = await prisma.newsArticle.findUnique({
-      where: { id },
+    const newsArticle = await prisma.newsArticle.findFirst({
+      where: { id, isVisible: true },
       include: { tags: { select: { name: true, slug: true } } },
     });
     if (newsArticle) return NextResponse.json({ data: newsArticle, type: 'news' });
 
-    const sighting = await prisma.sighting.findUnique({
-      where: { id },
+    const sighting = await prisma.sighting.findFirst({
+      where: { id, isVisible: true, status: ModerationStatus.APPROVED },
       include: { tags: { select: { name: true, slug: true } } },
     });
     if (sighting) return NextResponse.json({ data: sighting, type: 'sighting' });

@@ -45,6 +45,11 @@ export function SettingsForm({ user }: SettingsFormProps) {
       return;
     }
 
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+      setProfileError('仅支持 JPG、PNG、WebP 或 GIF 图片');
+      return;
+    }
+
     // 本地预览
     const previewUrl = URL.createObjectURL(file);
     setAvatarPreview(previewUrl);
@@ -57,6 +62,7 @@ export function SettingsForm({ user }: SettingsFormProps) {
       // 上传文件
       const formData = new FormData();
       formData.append('file', file);
+      formData.append('purpose', 'avatar');
       const uploadRes = await fetch('/api/upload', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },

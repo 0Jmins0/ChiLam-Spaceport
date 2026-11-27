@@ -27,7 +27,7 @@ export async function GET(request: Request) {
       where: { sourceType, sourceId },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
     });
-    const related = await hydrateRelationTargets(relations);
+    const related = await hydrateRelationTargets(relations, { includeHidden: true });
     return NextResponse.json({ data: related });
   }
 
@@ -36,7 +36,7 @@ export async function GET(request: Request) {
       where: { targetType, targetId },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
     });
-    const related = await hydrateRelationSources(relations);
+    const related = await hydrateRelationSources(relations, { includeHidden: true });
     return NextResponse.json({ data: related });
   }
 

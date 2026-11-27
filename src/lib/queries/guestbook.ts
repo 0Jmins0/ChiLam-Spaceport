@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db';
-import { GuestbookTab } from '@/generated/prisma/client';
+import { GuestbookTab, ModerationStatus } from '@/generated/prisma/client';
 import type {
   PaginatedResponse,
   GuestbookItem,
@@ -36,7 +36,7 @@ export async function getGuestbookEntries(options?: {
   const pageSize = options?.pageSize ?? PAGE_SIZE;
 
   const where: Record<string, unknown> = {
-    status: { not: 'REJECTED' },
+    status: ModerationStatus.APPROVED,
     ...(options?.tab && tabMap[options.tab] ? { tab: tabMap[options.tab] } : {}),
     ...(options?.storyTag ? { storyTags: { has: options.storyTag } } : {}),
   };
@@ -85,12 +85,12 @@ export async function getGuestbookEntries(options?: {
 
 // 留言详情
 export async function getGuestbookById(id: string): Promise<GuestbookDetail | null> {
-  const raw = await prisma.guestbook.findUnique({
-    where: { id },
+  const raw = await prisma.guestbook.findFirst({
+    where: { id, status: ModerationStatus.APPROVED },
     include: { images: { select: { url: true, alt: true } } },
   });
 
-  if (!raw || raw.status === 'REJECTED') return null;
+  if (!raw) return null;
 
   const commentsCount = await prisma.comment.count({
     where: { targetType: 'guestbook', targetId: id },
@@ -118,9 +118,9 @@ export async function getGuestbookById(id: string): Promise<GuestbookDetail | nu
 // 各 tab 数量统计
 export async function getGuestbookCounts(): Promise<Record<MessageTab, number>> {
   const [message, story, feedback] = await Promise.all([
-    prisma.guestbook.count({ where: { status: { not: 'REJECTED' }, tab: 'MESSAGE' } }),
-    prisma.guestbook.count({ where: { status: { not: 'REJECTED' }, tab: 'STORY' } }),
-    prisma.guestbook.count({ where: { status: { not: 'REJECTED' }, tab: 'FEEDBACK' } }),
+    prisma.guestbook.count({ where: { status: ModerationStatus.APPROVED, tab: 'MESSAGE' } }),
+    prisma.guestbook.count({ where: { status: ModerationStatus.APPROVED, tab: 'STORY' } }),
+    prisma.guestbook.count({ where: { status: ModerationStatus.APPROVED, tab: 'FEEDBACK' } }),
   ]);
   return { message, story, feedback };
 }
@@ -133,6 +133,22 @@ export async function getCommentsByTarget(
 ): Promise<PaginatedResponse<CommentItem>> {
   const pageNum = page ?? 1;
   const pageSize = 20;
+
+  if (targetType === 'guestbook') {
+    const publicTarget = await prisma.guestbook.findFirst({
+      where: { id: targetId, status: ModerationStatus.APPROVED },
+      select: { id: true },
+    });
+    if (!publicTarget) {
+      return {
+        items: [],
+        totalCount: 0,
+        currentPage: pageNum,
+        totalPages: 0,
+        hasMore: false,
+      };
+    }
+  }
 
   const where = { targetType, targetId };
 
@@ -163,5 +179,7 @@ export async function getCommentsByTarget(
 
 // 精选留言数量
 export async function getFeaturedCount(): Promise<number> {
-  return prisma.guestbook.count({ where: { status: { not: 'REJECTED' }, isFeatured: true } });
+  return prisma.guestbook.count({
+    where: { status: ModerationStatus.APPROVED, isFeatured: true },
+  });
 }

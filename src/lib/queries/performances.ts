@@ -84,8 +84,8 @@ export async function getPerformances(options?: {
 
 // 演出详情（通过 slug 查询）
 export async function getPerformanceBySlug(slug: string): Promise<PerformanceDetail | null> {
-  const raw = await prisma.performance.findUnique({
-    where: { slug },
+  const raw = await prisma.performance.findFirst({
+    where: { slug, isVisible: true },
     include: {
       poster: { select: { url: true, width: true, height: true } },
       tags: tagSelect,
@@ -96,7 +96,7 @@ export async function getPerformanceBySlug(slug: string): Promise<PerformanceDet
         },
       },
       fanShots: {
-        where: { status: { not: 'REJECTED' } },
+        where: { status: 'APPROVED' },
         orderBy: { createdAt: 'desc' },
       },
       gallery: {
@@ -127,8 +127,8 @@ export async function getPerformanceBySlug(slug: string): Promise<PerformanceDet
 
   let linkedProduction: LinkedProduction | null = null;
   if (relations.length > 0) {
-    linkedProduction = await prisma.production.findUnique({
-      where: { id: relations[0].targetId },
+    linkedProduction = await prisma.production.findFirst({
+      where: { id: relations[0].targetId, isVisible: true },
       select: { id: true, title: true, slug: true, type: true },
     });
   }

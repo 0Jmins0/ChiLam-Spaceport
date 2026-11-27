@@ -68,8 +68,8 @@ export async function getAlbums(options?: {
 
 // 专辑详情（通过 slug 查询）
 export async function getAlbumBySlug(slug: string): Promise<AlbumDetail | null> {
-  const raw = await prisma.album.findUnique({
-    where: { slug },
+  const raw = await prisma.album.findFirst({
+    where: { slug, isVisible: true },
     include: {
       cover: { select: { url: true, width: true, height: true } },
       tags: tagSelect,
@@ -143,8 +143,8 @@ export async function getMagazines(options?: {
 
 // 杂志详情（通过 slug 查询）
 export async function getMagazineBySlug(slug: string): Promise<MagazineDetail | null> {
-  const raw = await prisma.magazine.findUnique({
-    where: { slug },
+  const raw = await prisma.magazine.findFirst({
+    where: { slug, isVisible: true },
     include: {
       cover: { select: { url: true, width: true, height: true } },
       scans: { select: { url: true, alt: true } },

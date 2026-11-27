@@ -79,8 +79,8 @@ export async function getProductions(options?: {
 
 // 影视作品详情（通过 slug 查询）
 export async function getProductionBySlug(slug: string): Promise<ProductionDetail | null> {
-  const raw = await prisma.production.findUnique({
-    where: { slug },
+  const raw = await prisma.production.findFirst({
+    where: { slug, isVisible: true },
     include: {
       poster: { select: { url: true, alt: true, width: true, height: true } },
       gallery: {
@@ -107,6 +107,7 @@ export async function getProductionBySlug(slug: string): Promise<ProductionDetai
       where: {
         id: { in: stageRelations.map((r) => r.sourceId) },
         type: 'STAGE',
+        isVisible: true,
       },
       select: {
         id: true,

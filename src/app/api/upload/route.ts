@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { uploadFile, ALLOWED_TYPES, SIZE_LIMITS, getSizeCategory } from '@/lib/r2';
+import { MediaCategory, MediaType } from '@/generated/prisma/client';
 import { prisma } from '@/lib/db';
-import { MediaType, MediaCategory } from '@/generated/prisma/client';
-import { verifyAdmin } from '@/lib/auth';
+import { deleteFile, getPresignedUploadUrlForKey } from '@/lib/r2';
+import { authenticateUpload, isUploadAuthError } from './upload-auth';
+import {
+  createPurposeUploadKey,
+  hasImageSignature,
+  parseUploadPurpose,
+  validateUploadFile,
+} from './upload-policy';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,21 +20,14 @@ function getMediaType(mimeType: string): MediaType {
 }
 
 function getMediaCategory(mimeType: string): MediaCategory {
-  if (mimeType.startsWith('image/')) return 'IMAGE';
-  if (mimeType.startsWith('video/')) return 'VIDEO';
-  if (mimeType.startsWith('audio/')) return 'AUDIO';
-  return 'IMAGE';
+  if (mimeType.startsWith('image/')) return MediaCategory.IMAGE;
+  if (mimeType.startsWith('video/')) return MediaCategory.VIDEO;
+  if (mimeType.startsWith('audio/')) return MediaCategory.AUDIO;
+  return MediaCategory.IMAGE;
 }
 
-type DirectFKConfig = {
-  model: string;
-  fkField: string;
-};
-
-type ManyToManyConfig = {
-  model: string;
-  relationField: string;
-};
+type DirectFKConfig = { model: string; fkField: string };
+type ManyToManyConfig = { model: string; relationField: string };
 
 const DIRECT_FK_MAP: Record<string, DirectFKConfig> = {
   'production:poster': { model: 'production', fkField: 'posterId' },
@@ -36,12 +35,14 @@ const DIRECT_FK_MAP: Record<string, DirectFKConfig> = {
   'album:cover': { model: 'album', fkField: 'coverId' },
   'magazine:cover': { model: 'magazine', fkField: 'coverId' },
   'interview:media': { model: 'interview', fkField: 'originalMediaId' },
+  'interview:cover': { model: 'interview', fkField: 'coverImageId' },
   'livestream:cover': { model: 'livestream', fkField: 'coverImageId' },
   'endorsement:cover': { model: 'endorsement', fkField: 'coverImageId' },
 };
 
 const MANY_TO_MANY_MAP: Record<string, ManyToManyConfig> = {
   'production:gallery': { model: 'production', relationField: 'gallery' },
+  'performance:gallery': { model: 'performance', relationField: 'gallery' },
   'socialPost:media': { model: 'socialPost', relationField: 'mediaItems' },
   'endorsement:media': { model: 'endorsement', relationField: 'media' },
   'sighting:media': { model: 'sighting', relationField: 'mediaItems' },
@@ -60,53 +61,55 @@ async function findRecord(model: string, id: string) {
 }
 
 export async function POST(request: NextRequest) {
+  let uploadedKey: string | null = null;
+
   try {
     const formData = await request.formData();
-    const file = formData.get('file') as File | null;
-    const target = formData.get('target') as string | null;
-    const targetId = formData.get('targetId') as string | null;
-    const relation = formData.get('relation') as string | null;
-    const alt = formData.get('alt') as string | null;
-    const caption = formData.get('caption') as string | null;
-    const mediaTag = formData.get('mediaTag') as string | null;
-    const thumbnailUrl = formData.get('thumbnailUrl') as string | null;
-    const width = Number(formData.get('width'));
-    const height = Number(formData.get('height'));
-    const duration = Number(formData.get('duration'));
+    const purpose = parseUploadPurpose(formData.get('purpose'));
+    if (!purpose) {
+      return NextResponse.json(
+        { error: 'purpose 必须是 avatar、guestbook 或 admin-content' },
+        { status: 400 },
+      );
+    }
 
-    if (!file) {
+    const actor = await authenticateUpload(request, purpose);
+    if (isUploadAuthError(actor)) return actor;
+
+    const file = formData.get('file');
+    if (!(file instanceof File)) {
       return NextResponse.json({ error: '未提供文件' }, { status: 400 });
     }
 
-    if (!ALLOWED_TYPES.includes(file.type)) {
-      return NextResponse.json({ error: `不支持的文件类型: ${file.type}` }, { status: 400 });
+    const validationError = validateUploadFile(purpose, file.type, file.size);
+    if (validationError) {
+      return NextResponse.json({ error: validationError }, { status: 400 });
     }
 
-    const category = getSizeCategory(file.type);
-    const maxSize = SIZE_LIMITS[category];
-    if (file.size > maxSize) {
-      const maxMB = Math.round(maxSize / 1024 / 1024);
-      return NextResponse.json({ error: `文件大小超出限制（最大 ${maxMB}MB）` }, { status: 400 });
+    const target = formData.get('target');
+    const targetId = formData.get('targetId');
+    const relation = formData.get('relation');
+    const wantsBind = Boolean(target || targetId || relation);
+
+    if (purpose !== 'admin-content' && wantsBind) {
+      return NextResponse.json({ error: '普通用户上传不能绑定正式内容' }, { status: 403 });
     }
 
-    const wantsBind = target || targetId || relation;
-    if (wantsBind && (!target || !targetId || !relation)) {
+    if (
+      wantsBind &&
+      (typeof target !== 'string' ||
+        typeof targetId !== 'string' ||
+        typeof relation !== 'string')
+    ) {
       return NextResponse.json(
         { error: 'target、targetId、relation 必须同时提供' },
         { status: 400 },
       );
     }
 
-    if (wantsBind) {
-      const admin = await verifyAdmin(request);
-      if (!admin) {
-        return NextResponse.json({ error: '未授权访问' }, { status: 401 });
-      }
-    }
-
-    const key = `${target}:${relation}`;
-    const directConfig = target ? DIRECT_FK_MAP[key] : null;
-    const m2mConfig = target ? MANY_TO_MANY_MAP[key] : null;
+    const bindKey = `${target}:${relation}`;
+    const directConfig = typeof target === 'string' ? DIRECT_FK_MAP[bindKey] : null;
+    const m2mConfig = typeof target === 'string' ? MANY_TO_MANY_MAP[bindKey] : null;
 
     if (wantsBind && !directConfig && !m2mConfig) {
       return NextResponse.json(
@@ -117,7 +120,7 @@ export async function POST(request: NextRequest) {
 
     const modelName = directConfig?.model ?? m2mConfig?.model;
     if (wantsBind && modelName) {
-      const record = await findRecord(modelName, targetId!);
+      const record = await findRecord(modelName, targetId as string);
       if (!record) {
         return NextResponse.json(
           { error: `${target} 记录不存在（id: ${targetId}）` },
@@ -127,71 +130,89 @@ export async function POST(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const result = await uploadFile(buffer, file.name, file.type);
+    if (purpose !== 'admin-content' && !hasImageSignature(file.type, buffer)) {
+      return NextResponse.json({ error: '文件内容与图片类型不一致' }, { status: 400 });
+    }
 
-    if (!wantsBind) {
-      const media = await prisma.media.create({
-        data: {
-          type: getMediaType(file.type),
-          category: getMediaCategory(file.type),
-          mediaTag: mediaTag || undefined,
-          url: result.url,
-          filename: file.name,
-          mimeType: file.type,
-          size: file.size,
-          thumbnailUrl: thumbnailUrl || undefined,
-          width: Number.isFinite(width) && width > 0 ? width : undefined,
-          height: Number.isFinite(height) && height > 0 ? height : undefined,
-          duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
-          alt: alt || undefined,
-          caption: caption || undefined,
-        },
-      });
+    const key = createPurposeUploadKey(purpose, actor.id, file.name);
+    const upload = await getPresignedUploadUrlForKey(key, file.type);
+    const uploadResponse = await fetch(upload.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type },
+      body: new Uint8Array(buffer),
+    });
 
+    if (!uploadResponse.ok) {
+      console.error('R2 direct upload failed:', uploadResponse.status, uploadResponse.statusText);
+      return NextResponse.json({ error: '对象存储上传失败' }, { status: 502 });
+    }
+    uploadedKey = key;
+
+    if (purpose === 'avatar') {
       return NextResponse.json({
         success: true,
-        key: result.key,
-        url: result.url,
-        media,
+        purpose,
+        key,
+        url: upload.publicUrl,
       });
     }
 
+    const width = Number(formData.get('width'));
+    const height = Number(formData.get('height'));
+    const duration = Number(formData.get('duration'));
+    const mediaData = {
+      type: getMediaType(file.type),
+      category: getMediaCategory(file.type),
+      mediaTag:
+        purpose === 'guestbook'
+          ? 'guestbook-upload'
+          : (formData.get('mediaTag') as string | null) || undefined,
+      url: upload.publicUrl,
+      filename: file.name,
+      mimeType: file.type,
+      size: file.size,
+      uploadedBy: actor.id,
+      thumbnailUrl:
+        purpose === 'admin-content'
+          ? (formData.get('thumbnailUrl') as string | null) || undefined
+          : undefined,
+      width:
+        purpose === 'admin-content' && Number.isFinite(width) && width > 0 ? width : undefined,
+      height:
+        purpose === 'admin-content' && Number.isFinite(height) && height > 0 ? height : undefined,
+      duration:
+        purpose === 'admin-content' && Number.isFinite(duration) && duration > 0
+          ? duration
+          : undefined,
+      alt:
+        purpose === 'admin-content'
+          ? (formData.get('alt') as string | null) || undefined
+          : undefined,
+      caption:
+        purpose === 'admin-content'
+          ? (formData.get('caption') as string | null) || undefined
+          : undefined,
+    };
+
     const media = await prisma.$transaction(async (tx) => {
-      const created = await tx.media.create({
-        data: {
-          type: getMediaType(file.type),
-          category: getMediaCategory(file.type),
-          mediaTag: mediaTag || undefined,
-          url: result.url,
-          filename: file.name,
-          mimeType: file.type,
-          size: file.size,
-          thumbnailUrl: thumbnailUrl || undefined,
-          width: Number.isFinite(width) && width > 0 ? width : undefined,
-          height: Number.isFinite(height) && height > 0 ? height : undefined,
-          duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
-          alt: alt || undefined,
-          caption: caption || undefined,
-        },
-      });
+      const created = await tx.media.create({ data: mediaData });
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const delegate = (tx as any)[modelName!];
-
-      if (directConfig) {
-        await delegate.update({
-          where: { id: targetId },
-          data: { [directConfig.fkField]: created.id },
-        });
-      } else if (m2mConfig) {
-        await delegate.update({
-          where: { id: targetId },
-          data: {
-            [m2mConfig.relationField]: {
-              connect: { id: created.id },
+      if (wantsBind && modelName) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const delegate = (tx as any)[modelName];
+        if (directConfig) {
+          await delegate.update({
+            where: { id: targetId },
+            data: { [directConfig.fkField]: created.id },
+          });
+        } else if (m2mConfig) {
+          await delegate.update({
+            where: { id: targetId },
+            data: {
+              [m2mConfig.relationField]: { connect: { id: created.id } },
             },
-          },
-        });
+          });
+        }
       }
 
       return created;
@@ -199,11 +220,17 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      key: result.key,
-      url: result.url,
+      purpose,
+      key,
+      url: upload.publicUrl,
       media,
     });
   } catch (error) {
+    if (uploadedKey) {
+      await deleteFile(uploadedKey).catch((cleanupError) => {
+        console.error('Upload cleanup failed:', cleanupError);
+      });
+    }
     console.error('Upload error:', error);
     return NextResponse.json({ error: '上传失败' }, { status: 500 });
   }

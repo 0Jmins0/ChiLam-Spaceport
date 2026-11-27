@@ -5,9 +5,50 @@ import type {
   GalleryCollectionItem,
   GalleryCollectionDetail,
 } from '@/lib/types';
-import type { MediaCategory } from '@/generated/prisma/client';
+import { ModerationStatus, type MediaCategory } from '@/generated/prisma/client';
+import type { MediaWhereInput } from '@/generated/prisma/models/Media';
 
 const PAGE_SIZE = 24;
+
+// Media 暂无独立可见性字段。公开 Gallery 仅展示至少拥有一个公开父对象的媒体；
+// 未关联媒体和仅关联隐藏/待审核内容的媒体默认不公开。
+const PUBLIC_MEDIA_WHERE: MediaWhereInput = {
+  OR: [
+    { posterOfProductions: { some: { isVisible: true } } },
+    { productionGalleries: { some: { isVisible: true } } },
+    { posterOfPerformances: { some: { isVisible: true } } },
+    { performanceGalleries: { some: { isVisible: true } } },
+    { performanceMediaFiles: { some: { performance: { isVisible: true } } } },
+    { coverOfAlbums: { some: { isVisible: true } } },
+    { coverOfMagazines: { some: { isVisible: true } } },
+    { magazineScans: { some: { isVisible: true } } },
+    { originalOfInterviews: { some: { isVisible: true } } },
+    { coverOfInterviews: { some: { isVisible: true } } },
+    { interviewGalleries: { some: { isVisible: true } } },
+    { coverOfLivestreams: { some: { isVisible: true } } },
+    { livestreamMedia: { some: { isVisible: true } } },
+    { coverOfEndorsements: { some: { isVisible: true } } },
+    { endorsements: { some: { isVisible: true } } },
+    { socialPosts: { some: { isVisible: true } } },
+    { newsArticles: { some: { isVisible: true } } },
+    {
+      sightings: {
+        some: { isVisible: true, status: ModerationStatus.APPROVED },
+      },
+    },
+    {
+      fanShots: {
+        some: {
+          status: ModerationStatus.APPROVED,
+          performance: { isVisible: true },
+        },
+      },
+    },
+    { guestbooks: { some: { status: ModerationStatus.APPROVED } } },
+    { collections: { some: { isVisible: true } } },
+    { collectionCovers: { some: { isVisible: true } } },
+  ],
+};
 
 // 构建 Media 来源反查（从已有的关联关系推断来源）
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -46,13 +87,41 @@ function resolveSource(media: any): { type: string; title: string; slug: string 
 
 // 反查的 include 配置
 const sourceInclude = {
-  posterOfProductions: { select: { title: true, slug: true }, take: 1 },
-  posterOfPerformances: { select: { title: true, slug: true }, take: 1 },
-  coverOfAlbums: { select: { title: true, slug: true }, take: 1 },
-  coverOfMagazines: { select: { title: true, slug: true }, take: 1 },
-  productionGalleries: { select: { title: true, slug: true }, take: 1 },
-  endorsements: { select: { brand: true, slug: true }, take: 1 },
-  interviewGalleries: { select: { title: true, slug: true }, take: 1 },
+  posterOfProductions: {
+    where: { isVisible: true },
+    select: { title: true, slug: true },
+    take: 1,
+  },
+  posterOfPerformances: {
+    where: { isVisible: true },
+    select: { title: true, slug: true },
+    take: 1,
+  },
+  coverOfAlbums: {
+    where: { isVisible: true },
+    select: { title: true, slug: true },
+    take: 1,
+  },
+  coverOfMagazines: {
+    where: { isVisible: true },
+    select: { title: true, slug: true },
+    take: 1,
+  },
+  productionGalleries: {
+    where: { isVisible: true },
+    select: { title: true, slug: true },
+    take: 1,
+  },
+  endorsements: {
+    where: { isVisible: true },
+    select: { brand: true, slug: true },
+    take: 1,
+  },
+  interviewGalleries: {
+    where: { isVisible: true },
+    select: { title: true, slug: true },
+    take: 1,
+  },
 } as const;
 
 // Media → GalleryItem 转换
@@ -86,14 +155,14 @@ export async function getGalleryItems(options?: {
   const page = options?.page ?? 1;
   const pageSize = options?.pageSize ?? PAGE_SIZE;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const where: any = {};
+  const filters: MediaWhereInput[] = [PUBLIC_MEDIA_WHERE];
   if (options?.category) {
-    where.category = options.category;
+    filters.push({ category: options.category });
   }
   if (options?.mediaTag) {
-    where.mediaTag = options.mediaTag;
+    filters.push({ mediaTag: options.mediaTag });
   }
+  const where: MediaWhereInput = { AND: filters };
 
   const [rawItems, totalCount] = await Promise.all([
     prisma.media.findMany({
@@ -125,9 +194,9 @@ export async function getGalleryCounts(): Promise<{
   collection: number;
 }> {
   const [image, video, audio, collection] = await Promise.all([
-    prisma.media.count({ where: { category: 'IMAGE' } }),
-    prisma.media.count({ where: { category: 'VIDEO' } }),
-    prisma.media.count({ where: { category: 'AUDIO' } }),
+    prisma.media.count({ where: { AND: [PUBLIC_MEDIA_WHERE, { category: 'IMAGE' }] } }),
+    prisma.media.count({ where: { AND: [PUBLIC_MEDIA_WHERE, { category: 'VIDEO' }] } }),
+    prisma.media.count({ where: { AND: [PUBLIC_MEDIA_WHERE, { category: 'AUDIO' }] } }),
     prisma.mediaCollection.count({ where: { isVisible: true } }),
   ]);
 
@@ -136,8 +205,8 @@ export async function getGalleryCounts(): Promise<{
 
 // 单条 Media 详情（含所有反查来源）
 export async function getGalleryItemById(id: string): Promise<GalleryItem | null> {
-  const media = await prisma.media.findUnique({
-    where: { id },
+  const media = await prisma.media.findFirst({
+    where: { AND: [{ id }, PUBLIC_MEDIA_WHERE] },
     include: sourceInclude,
   });
 
@@ -193,8 +262,8 @@ export async function getCollections(options?: {
 
 // 相册集详情
 export async function getCollectionBySlug(slug: string): Promise<GalleryCollectionDetail | null> {
-  const raw = await prisma.mediaCollection.findUnique({
-    where: { slug },
+  const raw = await prisma.mediaCollection.findFirst({
+    where: { slug, isVisible: true },
     include: {
       cover: { select: { url: true } },
       items: {

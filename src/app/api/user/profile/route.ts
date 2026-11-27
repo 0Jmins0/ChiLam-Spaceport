@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { verifyUser } from '@/lib/auth';
+import { getKeyFromUrl } from '@/lib/r2';
 import { getUserProfile } from '@/lib/queries/user';
+import { isPurposeUploadUrl } from '@/app/api/upload/upload-policy';
 
 // GET - 获取当前用户完整信息
 export async function GET(request: NextRequest) {
@@ -64,9 +66,19 @@ export async function PUT(request: NextRequest) {
 
     // avatar 校验
     if (body.avatar !== undefined) {
-      if (typeof body.avatar !== 'string' || !body.avatar.startsWith('http')) {
+      const avatarKey = typeof body.avatar === 'string' ? getKeyFromUrl(body.avatar) : null;
+      if (
+        typeof body.avatar !== 'string' ||
+        !avatarKey ||
+        !isPurposeUploadUrl(body.avatar, avatarKey, 'avatar', userPayload.userId)
+      ) {
         return NextResponse.json(
-          { error: { message: '头像必须是有效的 URL', code: 'VALIDATION_ERROR' } },
+          {
+            error: {
+              message: '头像必须来自当前用户的头像上传',
+              code: 'VALIDATION_ERROR',
+            },
+          },
           { status: 400 },
         );
       }

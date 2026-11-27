@@ -16,6 +16,7 @@ export async function GET(request: NextRequest) {
     const productions = await prisma.production.findMany({
       where: {
         type: 'VARIETY_SHOW',
+        isVisible: true,
         OR: [
           { title: { contains: q, mode: 'insensitive' } },
           { titleEn: { contains: q, mode: 'insensitive' } },

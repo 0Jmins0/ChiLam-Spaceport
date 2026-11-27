@@ -69,8 +69,8 @@ export async function getEndorsements(options?: {
 
 // 代言详情（通过 slug 查询）
 export async function getEndorsementBySlug(slug: string): Promise<EndorsementDetail | null> {
-  const raw = await prisma.endorsement.findUnique({
-    where: { slug },
+  const raw = await prisma.endorsement.findFirst({
+    where: { slug, isVisible: true },
     include: {
       coverImage: { select: { url: true } },
       media: { select: { id: true, url: true, type: true, alt: true, width: true, height: true } },
@@ -152,8 +152,8 @@ export async function getLivestreams(options?: {
 
 // 直播详情（通过 slug 查询）
 export async function getLivestreamBySlug(slug: string): Promise<LivestreamDetail | null> {
-  const raw = await prisma.livestream.findUnique({
-    where: { slug },
+  const raw = await prisma.livestream.findFirst({
+    where: { slug, isVisible: true },
     include: {
       coverImage: { select: { url: true } },
       media: { select: { id: true, url: true, type: true, alt: true, width: true, height: true } },

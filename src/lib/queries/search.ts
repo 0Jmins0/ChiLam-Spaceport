@@ -79,7 +79,7 @@ async function searchNewsArticles(q: string, take: number, skip: number = 0) {
 
 async function searchSightings(q: string, take: number, skip: number = 0) {
   const where = {
-    status: { not: ModerationStatus.REJECTED },
+    status: ModerationStatus.APPROVED,
     isVisible: true,
     OR: [
       { title: { contains: q, mode: 'insensitive' as const } },

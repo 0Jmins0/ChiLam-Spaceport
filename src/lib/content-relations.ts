@@ -1,17 +1,23 @@
 import { prisma } from '@/lib/db';
 import { getContentUrl, type RelatedContentSummary } from '@/lib/content-types';
+import { ModerationStatus } from '@/generated/prisma/client';
+
+type ContentSummaryOptions = { includeHidden?: boolean };
 
 export async function contentExists(type: string, id: string) {
-  return Boolean(await getContentSummary(type, id));
+  return Boolean(await getContentSummary(type, id, { includeHidden: true }));
 }
 
 export async function getContentSummary(
   type: string,
   id: string,
+  options?: ContentSummaryOptions,
 ): Promise<RelatedContentSummary | null> {
+  const visibleOnly = options?.includeHidden ? {} : { isVisible: true };
+
   if (type === 'social_post') {
-    const item = await prisma.socialPost.findUnique({
-      where: { id },
+    const item = await prisma.socialPost.findFirst({
+      where: { id, ...visibleOnly },
       select: { id: true, title: true, summary: true, platform: true },
     });
     if (!item) return null;
@@ -25,8 +31,8 @@ export async function getContentSummary(
   }
 
   if (type === 'news_article') {
-    const item = await prisma.newsArticle.findUnique({
-      where: { id },
+    const item = await prisma.newsArticle.findFirst({
+      where: { id, ...visibleOnly },
       select: { id: true, slug: true, title: true, source: true },
     });
     if (!item) return null;
@@ -40,8 +46,12 @@ export async function getContentSummary(
   }
 
   if (type === 'sighting') {
-    const item = await prisma.sighting.findUnique({
-      where: { id },
+    const item = await prisma.sighting.findFirst({
+      where: {
+        id,
+        ...visibleOnly,
+        ...(options?.includeHidden ? {} : { status: ModerationStatus.APPROVED }),
+      },
       select: { id: true, slug: true, title: true, authorName: true },
     });
     if (!item) return null;
@@ -55,8 +65,8 @@ export async function getContentSummary(
   }
 
   if (type === 'production') {
-    const item = await prisma.production.findUnique({
-      where: { id },
+    const item = await prisma.production.findFirst({
+      where: { id, ...visibleOnly },
       select: { id: true, slug: true, title: true, year: true },
     });
     if (!item) return null;
@@ -70,8 +80,8 @@ export async function getContentSummary(
   }
 
   if (type === 'performance') {
-    const item = await prisma.performance.findUnique({
-      where: { id },
+    const item = await prisma.performance.findFirst({
+      where: { id, ...visibleOnly },
       select: { id: true, slug: true, title: true, city: true, year: true },
     });
     if (!item) return null;
@@ -85,8 +95,8 @@ export async function getContentSummary(
   }
 
   if (type === 'endorsement') {
-    const item = await prisma.endorsement.findUnique({
-      where: { id },
+    const item = await prisma.endorsement.findFirst({
+      where: { id, ...visibleOnly },
       select: { id: true, slug: true, brand: true, category: true },
     });
     if (!item) return null;
@@ -100,8 +110,8 @@ export async function getContentSummary(
   }
 
   if (type === 'livestream') {
-    const item = await prisma.livestream.findUnique({
-      where: { id },
+    const item = await prisma.livestream.findFirst({
+      where: { id, ...visibleOnly },
       select: { id: true, slug: true, title: true, platform: true },
     });
     if (!item) return null;
@@ -115,8 +125,8 @@ export async function getContentSummary(
   }
 
   if (type === 'interview') {
-    const item = await prisma.interview.findUnique({
-      where: { id },
+    const item = await prisma.interview.findFirst({
+      where: { id, ...visibleOnly },
       select: { id: true, slug: true, title: true, source: true },
     });
     if (!item) return null;
@@ -130,8 +140,8 @@ export async function getContentSummary(
   }
 
   if (type === 'album') {
-    const item = await prisma.album.findUnique({
-      where: { id },
+    const item = await prisma.album.findFirst({
+      where: { id, ...visibleOnly },
       select: { id: true, slug: true, title: true, releaseYear: true },
     });
     if (!item) return null;
@@ -145,8 +155,8 @@ export async function getContentSummary(
   }
 
   if (type === 'magazine') {
-    const item = await prisma.magazine.findUnique({
-      where: { id },
+    const item = await prisma.magazine.findFirst({
+      where: { id, ...visibleOnly },
       select: { id: true, slug: true, title: true, issue: true },
     });
     if (!item) return null;
@@ -164,11 +174,12 @@ export async function getContentSummary(
 
 export async function hydrateRelationTargets(
   relations: { id: string; targetType: string; targetId: string; relationType: string }[],
+  options?: ContentSummaryOptions,
 ) {
   const related: RelatedContentSummary[] = [];
 
   for (const relation of relations) {
-    const summary = await getContentSummary(relation.targetType, relation.targetId);
+    const summary = await getContentSummary(relation.targetType, relation.targetId, options);
     if (summary) {
       related.push({
         ...summary,
@@ -183,11 +194,12 @@ export async function hydrateRelationTargets(
 
 export async function hydrateRelationSources(
   relations: { id: string; sourceType: string; sourceId: string; relationType: string }[],
+  options?: ContentSummaryOptions,
 ) {
   const related: RelatedContentSummary[] = [];
 
   for (const relation of relations) {
-    const summary = await getContentSummary(relation.sourceType, relation.sourceId);
+    const summary = await getContentSummary(relation.sourceType, relation.sourceId, options);
     if (summary) {
       related.push({
         ...summary,

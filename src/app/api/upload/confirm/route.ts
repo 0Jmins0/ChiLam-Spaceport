@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ALLOWED_TYPES } from '@/lib/r2';
+import { MediaCategory, MediaType } from '@/generated/prisma/client';
 import { prisma } from '@/lib/db';
-import { MediaType, MediaCategory } from '@/generated/prisma/client';
-import { verifyAdmin } from '@/lib/auth';
+import { authenticateUpload, isUploadAuthError } from '../upload-auth';
+import {
+  hasImageSignature,
+  isPurposeUploadUrl,
+  parseUploadPurpose,
+  validateUploadFile,
+  type UploadPurpose,
+} from '../upload-policy';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,21 +20,14 @@ function getMediaType(mimeType: string): MediaType {
 }
 
 function getMediaCategory(mimeType: string): MediaCategory {
-  if (mimeType.startsWith('image/')) return 'IMAGE';
-  if (mimeType.startsWith('video/')) return 'VIDEO';
-  if (mimeType.startsWith('audio/')) return 'AUDIO';
-  return 'IMAGE';
+  if (mimeType.startsWith('image/')) return MediaCategory.IMAGE;
+  if (mimeType.startsWith('video/')) return MediaCategory.VIDEO;
+  if (mimeType.startsWith('audio/')) return MediaCategory.AUDIO;
+  return MediaCategory.IMAGE;
 }
 
-type DirectFKConfig = {
-  model: string;
-  fkField: string;
-};
-
-type ManyToManyConfig = {
-  model: string;
-  relationField: string;
-};
+type DirectFKConfig = { model: string; fkField: string };
+type ManyToManyConfig = { model: string; relationField: string };
 
 const DIRECT_FK_MAP: Record<string, DirectFKConfig> = {
   'production:poster': { model: 'production', fkField: 'posterId' },
@@ -61,57 +60,100 @@ async function findRecord(model: string, id: string) {
   return delegate.findUnique({ where: { id } });
 }
 
+async function verifyUploadedObject(
+  purpose: UploadPurpose,
+  url: string,
+  mimeType: string,
+  size: number,
+): Promise<string | null> {
+  const headResponse = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+  if (!headResponse.ok) return '上传对象不存在或无法访问';
+
+  const actualSize = Number(headResponse.headers.get('content-length'));
+  if (!Number.isInteger(actualSize) || actualSize !== size) {
+    return '上传对象大小与确认请求不一致';
+  }
+
+  const actualMimeType = headResponse.headers.get('content-type')?.split(';')[0].trim();
+  if (actualMimeType && actualMimeType !== mimeType) {
+    return '上传对象类型与确认请求不一致';
+  }
+
+  if (purpose !== 'admin-content') {
+    const signatureResponse = await fetch(url, {
+      headers: { Range: 'bytes=0-15' },
+      cache: 'no-store',
+    });
+    if (!signatureResponse.ok) return '无法验证上传图片内容';
+
+    const bytes = new Uint8Array(await signatureResponse.arrayBuffer());
+    if (!hasImageSignature(mimeType, bytes)) {
+      return '文件内容与图片类型不一致';
+    }
+  }
+
+  return null;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const {
-      key,
-      url,
-      filename,
-      mimeType,
-      size,
-      target,
-      targetId,
-      relation,
-      alt,
-      caption,
-      mediaTag,
-      thumbnailUrl,
-      width,
-      height,
-      duration,
-    } = body;
+    const purpose = parseUploadPurpose(body.purpose);
+    if (!purpose) {
+      return NextResponse.json(
+        { error: 'purpose 必须是 avatar、guestbook 或 admin-content' },
+        { status: 400 },
+      );
+    }
 
-    if (!key || !url || !filename || !mimeType || typeof size !== 'number') {
+    const actor = await authenticateUpload(request, purpose);
+    if (isUploadAuthError(actor)) return actor;
+
+    const { key, url, filename, mimeType, size, target, targetId, relation } = body;
+    if (
+      typeof key !== 'string' ||
+      typeof url !== 'string' ||
+      typeof filename !== 'string' ||
+      !filename.trim()
+    ) {
       return NextResponse.json(
         { error: 'key、url、filename、mimeType、size 为必填字段' },
         { status: 400 },
       );
     }
 
-    if (!ALLOWED_TYPES.includes(mimeType)) {
-      return NextResponse.json({ error: `不支持的文件类型: ${mimeType}` }, { status: 400 });
+    const validationError = validateUploadFile(purpose, mimeType, size);
+    if (validationError) {
+      return NextResponse.json({ error: validationError }, { status: 400 });
     }
 
-    const wantsBind = target || targetId || relation;
-    if (wantsBind && (!target || !targetId || !relation)) {
+    if (!isPurposeUploadUrl(url, key, purpose, actor.id)) {
+      return NextResponse.json(
+        { error: 'key、url、purpose 与当前用户不一致' },
+        { status: 400 },
+      );
+    }
+
+    const wantsBind = Boolean(target || targetId || relation);
+    if (purpose !== 'admin-content' && wantsBind) {
+      return NextResponse.json({ error: '普通用户上传不能绑定正式内容' }, { status: 403 });
+    }
+
+    if (
+      wantsBind &&
+      (typeof target !== 'string' ||
+        typeof targetId !== 'string' ||
+        typeof relation !== 'string')
+    ) {
       return NextResponse.json(
         { error: 'target、targetId、relation 必须同时提供' },
         { status: 400 },
       );
     }
 
-    if (wantsBind) {
-      const admin = await verifyAdmin(request);
-      if (!admin) {
-        return NextResponse.json({ error: '未授权访问' }, { status: 401 });
-      }
-    }
-
     const bindKey = `${target}:${relation}`;
-    const directConfig = target ? DIRECT_FK_MAP[bindKey] : null;
-    const m2mConfig = target ? MANY_TO_MANY_MAP[bindKey] : null;
-
+    const directConfig = typeof target === 'string' ? DIRECT_FK_MAP[bindKey] : null;
+    const m2mConfig = typeof target === 'string' ? MANY_TO_MANY_MAP[bindKey] : null;
     if (wantsBind && !directConfig && !m2mConfig) {
       return NextResponse.json(
         { error: `不支持的 target + relation 组合: ${target}:${relation}` },
@@ -121,7 +163,7 @@ export async function POST(request: NextRequest) {
 
     const modelName = directConfig?.model ?? m2mConfig?.model;
     if (wantsBind && modelName) {
-      const record = await findRecord(modelName, targetId!);
+      const record = await findRecord(modelName, targetId);
       if (!record) {
         return NextResponse.json(
           { error: `${target} 记录不存在（id: ${targetId}）` },
@@ -130,81 +172,77 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (!wantsBind) {
-      const media = await prisma.media.create({
-        data: {
-          type: getMediaType(mimeType),
-          category: getMediaCategory(mimeType),
-          mediaTag: mediaTag || undefined,
-          url,
-          filename,
-          mimeType,
-          size,
-          thumbnailUrl: thumbnailUrl || undefined,
-          width: typeof width === 'number' ? width : undefined,
-          height: typeof height === 'number' ? height : undefined,
-          duration: typeof duration === 'number' ? duration : undefined,
-          alt: alt || undefined,
-          caption: caption || undefined,
-        },
-      });
+    const objectError = await verifyUploadedObject(purpose, url, mimeType, size);
+    if (objectError) {
+      return NextResponse.json({ error: objectError }, { status: 400 });
+    }
 
-      return NextResponse.json({
-        success: true,
-        key,
-        url,
-        media,
-      });
+    if (purpose === 'avatar') {
+      return NextResponse.json({ success: true, purpose, key, url });
     }
 
     const media = await prisma.$transaction(async (tx) => {
-      const created = await tx.media.create({
-        data: {
-          type: getMediaType(mimeType),
-          category: getMediaCategory(mimeType),
-          mediaTag: mediaTag || undefined,
-          url,
-          filename,
-          mimeType,
-          size,
-          thumbnailUrl: thumbnailUrl || undefined,
-          width: typeof width === 'number' ? width : undefined,
-          height: typeof height === 'number' ? height : undefined,
-          duration: typeof duration === 'number' ? duration : undefined,
-          alt: alt || undefined,
-          caption: caption || undefined,
-        },
-      });
+      const existing = await tx.media.findFirst({ where: { url } });
+      if (existing && existing.uploadedBy !== actor.id) {
+        throw new Error('UPLOAD_OWNERSHIP_MISMATCH');
+      }
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const delegate = (tx as any)[modelName!];
-
-      if (directConfig) {
-        await delegate.update({
-          where: { id: targetId },
-          data: { [directConfig.fkField]: created.id },
-        });
-      } else if (m2mConfig) {
-        await delegate.update({
-          where: { id: targetId },
+      const created =
+        existing ??
+        (await tx.media.create({
           data: {
-            [m2mConfig.relationField]: {
-              connect: { id: created.id },
-            },
+            type: getMediaType(mimeType),
+            category: getMediaCategory(mimeType),
+            mediaTag: purpose === 'guestbook' ? 'guestbook-upload' : body.mediaTag || undefined,
+            url,
+            filename,
+            mimeType,
+            size,
+            uploadedBy: actor.id,
+            thumbnailUrl: purpose === 'admin-content' ? body.thumbnailUrl || undefined : undefined,
+            width:
+              purpose === 'admin-content' && typeof body.width === 'number'
+                ? body.width
+                : undefined,
+            height:
+              purpose === 'admin-content' && typeof body.height === 'number'
+                ? body.height
+                : undefined,
+            duration:
+              purpose === 'admin-content' && typeof body.duration === 'number'
+                ? body.duration
+                : undefined,
+            alt: purpose === 'admin-content' ? body.alt || undefined : undefined,
+            caption: purpose === 'admin-content' ? body.caption || undefined : undefined,
           },
-        });
+        }));
+
+      if (wantsBind && modelName) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const delegate = (tx as any)[modelName];
+        if (directConfig) {
+          await delegate.update({
+            where: { id: targetId },
+            data: { [directConfig.fkField]: created.id },
+          });
+        } else if (m2mConfig) {
+          await delegate.update({
+            where: { id: targetId },
+            data: {
+              [m2mConfig.relationField]: { connect: { id: created.id } },
+            },
+          });
+        }
       }
 
       return created;
     });
 
-    return NextResponse.json({
-      success: true,
-      key,
-      url,
-      media,
-    });
+    return NextResponse.json({ success: true, purpose, key, url, media });
   } catch (error) {
+    if (error instanceof Error && error.message === 'UPLOAD_OWNERSHIP_MISMATCH') {
+      return NextResponse.json({ error: '上传对象已由其他用户确认' }, { status: 409 });
+    }
     console.error('Upload confirm error:', error);
     return NextResponse.json({ error: '确认上传失败' }, { status: 500 });
   }

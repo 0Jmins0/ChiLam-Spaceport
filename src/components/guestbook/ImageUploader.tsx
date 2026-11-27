@@ -48,8 +48,8 @@ export const ImageUploader = forwardRef<ImageUploaderRef, ImageUploaderProps>(
         const file = e.target.files?.[0];
         if (!file) return;
 
-        if (!file.type.startsWith('image/')) {
-          setError('请选择图片文件');
+        if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+          setError('仅支持 JPG、PNG、WebP 或 GIF 图片');
           return;
         }
 
@@ -63,10 +63,20 @@ export const ImageUploader = forwardRef<ImageUploaderRef, ImageUploaderProps>(
         setState('uploading');
 
         try {
+          const token = localStorage.getItem('user_token');
+          if (!token) {
+            throw new Error('请先登录');
+          }
+
           const formData = new FormData();
           formData.append('file', file);
+          formData.append('purpose', 'guestbook');
 
-          const res = await fetch('/api/upload', { method: 'POST', body: formData });
+          const res = await fetch('/api/upload', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            body: formData,
+          });
 
           if (!res.ok) {
             const data = await res.json();
@@ -75,10 +85,13 @@ export const ImageUploader = forwardRef<ImageUploaderRef, ImageUploaderProps>(
 
           const data = await res.json();
 
+          if (!data.media?.id) {
+            throw new Error('上传结果缺少媒体标识');
+          }
+
           setUploadedUrl(data.url);
           setState('done');
-
-          onImageUploaded({ mediaId: data.media?.id ?? '', url: data.url, cropData: null });
+          onImageUploaded({ mediaId: data.media.id, url: data.url, cropData: null });
         } catch (err) {
           setError(err instanceof Error ? err.message : '上传失败，请重试');
           setState('idle');
@@ -97,7 +110,7 @@ export const ImageUploader = forwardRef<ImageUploaderRef, ImageUploaderProps>(
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept="image/jpeg,image/png,image/webp,image/gif"
           onChange={handleFileChange}
           className="hidden"
         />

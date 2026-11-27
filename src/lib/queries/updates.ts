@@ -143,7 +143,7 @@ export async function getSightings(options?: {
   const pageSize = options?.pageSize ?? PAGE_SIZE;
   const where: SightingWhereInput = options?.includeHidden
     ? {}
-    : { status: { not: ModerationStatus.REJECTED }, isVisible: true };
+    : { status: ModerationStatus.APPROVED, isVisible: true };
 
   if (options?.sightingType) {
     where.tags = { some: { slug: options.sightingType } };
@@ -177,7 +177,7 @@ export async function getUpdateCounts() {
     prisma.socialPost.count({ where: { isVisible: true } }),
     prisma.newsArticle.count({ where: { isVisible: true } }),
     prisma.sighting.count({
-      where: { status: { not: ModerationStatus.REJECTED }, isVisible: true },
+      where: { status: ModerationStatus.APPROVED, isVisible: true },
     }),
   ]);
   return { social: socialCount, news: newsCount, sighting: sightingCount };
@@ -211,7 +211,7 @@ export async function getUpdateFilterOptions(options?: {
   const socialWhere: SocialPostWhereInput = includeHidden ? {} : { isVisible: true };
   const sightingWhere: SightingWhereInput = includeHidden
     ? {}
-    : { status: { not: ModerationStatus.REJECTED }, isVisible: true };
+    : { status: ModerationStatus.APPROVED, isVisible: true };
 
   const [platformGroups, platformTags, sightingTags] = await Promise.all([
     prisma.socialPost.groupBy({
@@ -289,7 +289,7 @@ export async function getSightingBySlug(slug: string, options?: { includeHidden?
       slug,
       ...(options?.includeHidden
         ? {}
-        : { status: { not: ModerationStatus.REJECTED }, isVisible: true }),
+        : { status: ModerationStatus.APPROVED, isVisible: true }),
     },
     include: { tags: tagSelect, mediaItems: mediaPreviewSelect },
   });
