@@ -14,6 +14,7 @@ interface SourceRow {
   method: string;
   status: string;
   priority: string;
+  keywords: string[];
   checkIntervalMinutes: number;
   isEnabled: boolean;
   isOfficial: boolean;
@@ -195,6 +196,15 @@ function SourceCard({ source, onSaved }: { source: SourceRow; onSaved: () => voi
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        name: form.get('name'),
+        platform: form.get('platform'),
+        method: form.get('method'),
+        sourceUrl: form.get('sourceUrl'),
+        feedUrl: form.get('feedUrl'),
+        keywords: String(form.get('keywords') || '')
+          .split(/[,\n]/)
+          .map((item) => item.trim())
+          .filter(Boolean),
         status: form.get('status'),
         priority: form.get('priority'),
         checkIntervalMinutes: Number(form.get('checkIntervalMinutes')),
@@ -210,73 +220,112 @@ function SourceCard({ source, onSaved }: { source: SourceRow; onSaved: () => voi
     }
   }
   return (
-    <form
-      onSubmit={save}
-      className="grid gap-3 px-4 py-4 xl:grid-cols-[minmax(240px,1fr)_repeat(3,130px)_auto] xl:items-center"
-    >
-      <div className="min-w-0">
-        <p className="truncate text-sm font-medium text-text-primary">
-          {source.name} <span className="text-xs text-text-muted">({source.key})</span>
-        </p>
-        <p className="mt-1 truncate text-xs text-text-muted">
-          {source.platform} | {source.method} | {'\u8349\u7a3f'} {source._count.drafts} |{' '}
-          {'\u8fd0\u884c'} {source._count.runs}
-        </p>
-        <p className="mt-1 text-xs text-text-muted">
-          {'\u6700\u8fd1\u6210\u529f'} {formatHongKongDate(source.lastSuccessAt)} |{' '}
-          {'\u8fde\u7eed\u5931\u8d25'} {source.consecutiveFailures}
-        </p>
-        {source.lastErrorMessage && (
-          <p className="mt-1 truncate text-xs text-red-200">{source.lastErrorMessage}</p>
-        )}
+    <form onSubmit={save} className="px-4 py-4">
+      <div className="grid gap-3 xl:grid-cols-[minmax(240px,1fr)_repeat(3,130px)_auto] xl:items-center">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-text-primary">
+            {source.name} <span className="text-xs text-text-muted">({source.key})</span>
+          </p>
+          <p className="mt-1 truncate text-xs text-text-muted">
+            {source.platform} | {source.method} | {'\u8349\u7a3f'} {source._count.drafts} |{' '}
+            {'\u8fd0\u884c'} {source._count.runs}
+          </p>
+          <p className="mt-1 text-xs text-text-muted">
+            {'\u6700\u8fd1\u6210\u529f'} {formatHongKongDate(source.lastSuccessAt)} |{' '}
+            {'\u8fde\u7eed\u5931\u8d25'} {source.consecutiveFailures}
+          </p>
+          {source.lastErrorMessage && (
+            <p className="mt-1 truncate text-xs text-red-200">{source.lastErrorMessage}</p>
+          )}
+        </div>
+        <select name="status" defaultValue={source.status} className={inputClass}>
+          <option>UNVERIFIED</option>
+          <option>VERIFIED</option>
+          <option>ACCESS_RESTRICTED</option>
+          <option>DISABLED</option>
+        </select>
+        <select name="priority" defaultValue={source.priority} className={inputClass}>
+          <option>S</option>
+          <option>A</option>
+          <option>B</option>
+          <option>C</option>
+        </select>
+        <input
+          type="number"
+          name="checkIntervalMinutes"
+          min={5}
+          max={1440}
+          defaultValue={source.checkIntervalMinutes}
+          className={inputClass}
+          aria-label="检查间隔（分钟）"
+        />
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <label className="flex items-center gap-2 text-xs text-text-secondary">
+            <input
+              type="checkbox"
+              name="isOfficial"
+              defaultChecked={source.isOfficial}
+              className="h-4 w-4 accent-[var(--color-accent)]"
+            />
+            {'\u5b98\u65b9'}
+          </label>
+          <label className="flex items-center gap-2 text-xs text-text-secondary">
+            <input
+              type="checkbox"
+              name="isEnabled"
+              defaultChecked={source.isEnabled}
+              className="h-4 w-4 accent-[var(--color-accent)]"
+            />
+            {'\u542f\u7528'}
+          </label>
+          <button
+            type="submit"
+            className="rounded-md border border-border-gold px-3 py-2 text-xs text-text-secondary hover:border-accent hover:text-accent"
+          >
+            {'\u4fdd\u5b58'}
+          </button>
+          <span className="text-xs text-accent" role="status">
+            {message}
+          </span>
+        </div>
       </div>
-      <select name="status" defaultValue={source.status} className={inputClass}>
-        <option>UNVERIFIED</option>
-        <option>VERIFIED</option>
-        <option>ACCESS_RESTRICTED</option>
-        <option>DISABLED</option>
-      </select>
-      <select name="priority" defaultValue={source.priority} className={inputClass}>
-        <option>S</option>
-        <option>A</option>
-        <option>B</option>
-        <option>C</option>
-      </select>
-      <input
-        type="number"
-        name="checkIntervalMinutes"
-        min={5}
-        max={1440}
-        defaultValue={source.checkIntervalMinutes}
-        className={inputClass}
-      />
-      <div className="flex items-center justify-end gap-3">
-        <label className="flex items-center gap-2 text-xs text-text-secondary">
+      <details className="mt-3 border-t border-border-gold/30 pt-3">
+        <summary className="cursor-pointer text-xs text-accent">编辑渠道详情</summary>
+        <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+          <input required name="name" defaultValue={source.name} className={inputClass} />
+          <input required name="platform" defaultValue={source.platform} className={inputClass} />
+          <select name="method" defaultValue={source.method} className={inputClass}>
+            <option>API</option>
+            <option>RSS</option>
+            <option>ATOM</option>
+            <option>WEBHOOK</option>
+            <option>WEB_PAGE</option>
+            <option>SEARCH</option>
+            <option>MANUAL_IMPORT</option>
+          </select>
           <input
-            type="checkbox"
-            name="isOfficial"
-            defaultChecked={source.isOfficial}
-            className="h-4 w-4 accent-[var(--color-accent)]"
+            name="sourceUrl"
+            type="url"
+            defaultValue={source.sourceUrl || ''}
+            placeholder="来源主页 URL"
+            className={inputClass}
           />
-          {'\u5b98\u65b9'}
-        </label>
-        <label className="flex items-center gap-2 text-xs text-text-secondary">
           <input
-            type="checkbox"
-            name="isEnabled"
-            defaultChecked={source.isEnabled}
-            className="h-4 w-4 accent-[var(--color-accent)]"
+            name="feedUrl"
+            type="url"
+            defaultValue={source.feedUrl || ''}
+            placeholder="RSS / Atom URL"
+            className={inputClass}
           />
-          {'\u542f\u7528'}
-        </label>
-        <button
-          type="submit"
-          className="rounded-md border border-border-gold px-3 py-2 text-xs text-text-secondary"
-        >
-          {'\u4fdd\u5b58'}
-        </button>
-        <span className="text-xs text-accent">{message}</span>
-      </div>
+          <textarea
+            name="keywords"
+            defaultValue={source.keywords.join('\n')}
+            rows={3}
+            placeholder="关键词，每行或逗号分隔"
+            className="rounded-md border border-border-gold bg-bg-darker px-2 py-2 text-sm text-text-primary outline-none focus:border-accent md:col-span-2 xl:col-span-3"
+          />
+        </div>
+      </details>
     </form>
   );
 }

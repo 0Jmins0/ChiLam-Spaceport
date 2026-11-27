@@ -107,6 +107,10 @@ test('source management persists administrator-confirmed official source status'
   assert.match(service, /isOfficial: input\.isOfficial === true/);
   assert.match(service, /typeof input\.isOfficial !== 'boolean'/);
   assert.match(component, /name="isOfficial"/);
+  for (const field of ['name', 'platform', 'method', 'sourceUrl', 'feedUrl', 'keywords']) {
+    assert.match(component, new RegExp(`name=["']${field}["']`));
+  }
+  assert.match(component, /keywords: String\(form\.get\(['"]keywords['"]\)/);
 });
 
 test('publish endpoint requires admin and uses the idempotent publication service', () => {
