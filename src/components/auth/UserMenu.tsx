@@ -53,6 +53,15 @@ export function UserMenu() {
           <div className="px-3 py-2 border-b border-border-gold/30">
             <p className="text-xs text-text-muted truncate">{user.username}</p>
           </div>
+          {user.role === 'ADMIN' && (
+            <Link
+              href="/admin"
+              onClick={() => setOpen(false)}
+              className="block w-full border-b border-border-gold/20 px-3 py-2 text-left text-sm text-accent transition-colors hover:bg-accent/5 hover:text-accent-hover"
+            >
+              管理工作台
+            </Link>
+          )}
           <Link
             href="/profile"
             onClick={() => setOpen(false)}

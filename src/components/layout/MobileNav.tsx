@@ -86,6 +86,15 @@ export function MobileNav({ open, onClose }: MobileNavProps) {
                   {user.displayName || user.username}
                 </span>
               </div>
+              {user.role === 'ADMIN' && (
+                <Link
+                  href="/admin"
+                  onClick={onClose}
+                  className="block text-sm text-accent transition-colors hover:text-accent-hover"
+                >
+                  管理工作台
+                </Link>
+              )}
               <button
                 onClick={() => {
                   logout();
