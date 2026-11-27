@@ -225,6 +225,21 @@ enum AgentRequestStatus {
   FAILED
 }
 
+enum AdminNotificationType {
+  EXCLUSIVE_DRAFT
+  OFFICIAL_DRAFT
+  REVIEW_BACKLOG
+  SOURCE_FAILURE
+  PUBLISH_FAILURE
+  DAILY_DIGEST
+}
+
+enum AdminNotificationSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
 // ─────────────────────────────────────────────
 // 模型定义 (21 张表)
 // ─────────────────────────────────────────────
@@ -824,6 +839,7 @@ model User {
   createdAgentCredentials AgentCredential[]        @relation("AgentCredentialCreator")
   revokedAgentCredentials AgentCredential[]        @relation("AgentCredentialRevoker")
   ingestionPublications   IngestionPublication[]   @relation("IngestionPublicationAdmin")
+  adminNotifications      AdminNotification[]      @relation("AdminNotificationRecipient")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -918,9 +934,10 @@ model IngestionSource {
   createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  drafts IngestionDraft[]
-  runs   IngestionRun[]
-  audits IngestionAudit[]
+  drafts        IngestionDraft[]
+  runs          IngestionRun[]
+  audits        IngestionAudit[]
+  notifications AdminNotification[]
 
   @@index([isEnabled, nextCheckAt])
   @@index([status, priority])
@@ -948,12 +965,13 @@ model AgentCredential {
   createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  createdBy User?                    @relation("AgentCredentialCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  revokedBy User?                    @relation("AgentCredentialRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
-  requests  AgentRequest[]
-  runs      IngestionRun[]
-  audits    IngestionAudit[]
-  revisions IngestionDraftRevision[]
+  createdBy       User?                    @relation("AgentCredentialCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  revokedBy       User?                    @relation("AgentCredentialRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  requests        AgentRequest[]
+  runs            IngestionRun[]
+  audits          IngestionAudit[]
+  revisions       IngestionDraftRevision[]
+  promotionAssets IngestionAsset[]         @relation("IngestionAssetPromotionCredential")
 
   @@index([status, expiresAt])
   @@map("agent_credentials")
@@ -1094,16 +1112,17 @@ model IngestionDraft {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  source       IngestionSource?         @relation(fields: [sourceId], references: [id], onDelete: SetNull)
-  run          IngestionRun?            @relation(fields: [runId], references: [id], onDelete: SetNull)
-  agentRequest AgentRequest?            @relation(fields: [agentRequestId], references: [id], onDelete: SetNull)
-  duplicateOf  IngestionDraft?          @relation("IngestionDraftDuplicate", fields: [duplicateOfId], references: [id], onDelete: SetNull)
-  duplicates   IngestionDraft[]         @relation("IngestionDraftDuplicate")
-  reviewer     User?                    @relation("IngestionDraftReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
-  publication  IngestionPublication?
-  assets       IngestionAsset[]
-  audits       IngestionAudit[]
-  revisions    IngestionDraftRevision[]
+  source        IngestionSource?         @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  run           IngestionRun?            @relation(fields: [runId], references: [id], onDelete: SetNull)
+  agentRequest  AgentRequest?            @relation(fields: [agentRequestId], references: [id], onDelete: SetNull)
+  duplicateOf   IngestionDraft?          @relation("IngestionDraftDuplicate", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates    IngestionDraft[]         @relation("IngestionDraftDuplicate")
+  reviewer      User?                    @relation("IngestionDraftReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  publication   IngestionPublication?
+  assets        IngestionAsset[]
+  audits        IngestionAudit[]
+  revisions     IngestionDraftRevision[]
+  notifications AdminNotification[]
 
   @@unique([sourceId, externalContentId])
   @@index([status, priority, collectedAt(sort: Desc)])
@@ -1136,11 +1155,12 @@ model IngestionPublication {
   createdAt        DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  draft       IngestionDraft @relation(fields: [draftId], references: [id], onDelete: Restrict)
-  requestedBy User           @relation("IngestionPublicationAdmin", fields: [requestedById], references: [id], onDelete: Restrict)
-  newsArticle NewsArticle?   @relation("IngestionPublishedNewsArticle", fields: [newsArticleId], references: [id], onDelete: Restrict)
-  socialPost  SocialPost?    @relation("IngestionPublishedSocialPost", fields: [socialPostId], references: [id], onDelete: Restrict)
-  interview   Interview?     @relation("IngestionPublishedInterview", fields: [interviewId], references: [id], onDelete: Restrict)
+  draft         IngestionDraft      @relation(fields: [draftId], references: [id], onDelete: Restrict)
+  requestedBy   User                @relation("IngestionPublicationAdmin", fields: [requestedById], references: [id], onDelete: Restrict)
+  newsArticle   NewsArticle?        @relation("IngestionPublishedNewsArticle", fields: [newsArticleId], references: [id], onDelete: Restrict)
+  socialPost    SocialPost?         @relation("IngestionPublishedSocialPost", fields: [socialPostId], references: [id], onDelete: Restrict)
+  interview     Interview?          @relation("IngestionPublishedInterview", fields: [interviewId], references: [id], onDelete: Restrict)
+  notifications AdminNotification[]
 
   @@index([status, updatedAt(sort: Desc)])
   @@index([requestedById, createdAt(sort: Desc)])
@@ -1149,44 +1169,53 @@ model IngestionPublication {
 
 /// 候选素材在审核通过前不创建正式 Media。
 model IngestionAsset {
-  id                String                      @id @default(cuid())
-  draftId           String                      @map("draft_id")
-  type              IngestionAssetType
-  originalUrl       String                      @map("original_url")
-  normalizedUrl     String?                     @map("normalized_url")
-  localObjectKey    String?                     @map("local_object_key")
-  fileHash          String?                     @map("file_hash")
-  perceptualHash    String?                     @map("perceptual_hash")
-  mimeType          String?                     @map("mime_type")
-  fileSize          Int?                        @map("file_size")
-  width             Int?
-  height            Int?
-  duration          Float?
-  sourceName        String?                     @map("source_name")
-  author            String?
-  copyrightNotice   String?                     @map("copyright_notice")
-  authorization     IngestionAssetAuthorization @default(UNKNOWN)
-  authorizationNote String?                     @map("authorization_note")
-  aiCategory        String?                     @map("ai_category")
-  aiIsRelevant      Boolean?                    @map("ai_is_relevant")
-  aiConfidence      Float?                      @map("ai_confidence")
-  aiNotes           String?                     @map("ai_notes")
-  status            IngestionAssetStatus        @default(PENDING)
-  reviewedById      String?                     @map("reviewed_by_id")
-  reviewedAt        DateTime?                   @map("reviewed_at") @db.Timestamptz(3)
-  rejectionReason   String?                     @map("rejection_reason")
-  isCover           Boolean                     @default(false) @map("is_cover")
-  sortOrder         Int                         @default(0) @map("sort_order")
-  caption           String?
-  promotedMediaId   String?                     @unique @map("promoted_media_id")
-  promotionError    String?                     @map("promotion_error")
-  createdAt         DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                      String                      @id @default(cuid())
+  draftId                 String                      @map("draft_id")
+  type                    IngestionAssetType
+  originalUrl             String                      @map("original_url")
+  normalizedUrl           String?                     @map("normalized_url")
+  localObjectKey          String?                     @map("local_object_key")
+  fileHash                String?                     @map("file_hash")
+  perceptualHash          String?                     @map("perceptual_hash")
+  mimeType                String?                     @map("mime_type")
+  fileSize                Int?                        @map("file_size")
+  width                   Int?
+  height                  Int?
+  duration                Float?
+  sourceName              String?                     @map("source_name")
+  author                  String?
+  copyrightNotice         String?                     @map("copyright_notice")
+  authorization           IngestionAssetAuthorization @default(UNKNOWN)
+  authorizationNote       String?                     @map("authorization_note")
+  aiCategory              String?                     @map("ai_category")
+  aiIsRelevant            Boolean?                    @map("ai_is_relevant")
+  aiConfidence            Float?                      @map("ai_confidence")
+  aiNotes                 String?                     @map("ai_notes")
+  status                  IngestionAssetStatus        @default(PENDING)
+  reviewedById            String?                     @map("reviewed_by_id")
+  reviewedAt              DateTime?                   @map("reviewed_at") @db.Timestamptz(3)
+  rejectionReason         String?                     @map("rejection_reason")
+  isCover                 Boolean                     @default(false) @map("is_cover")
+  sortOrder               Int                         @default(0) @map("sort_order")
+  caption                 String?
+  promotedMediaId         String?                     @unique @map("promoted_media_id")
+  promotionError          String?                     @map("promotion_error")
+  promotionObjectKey      String?                     @unique @map("promotion_object_key")
+  promotionCredentialId   String?                     @map("promotion_credential_id")
+  promotionRequestedAt    DateTime?                   @map("promotion_requested_at") @db.Timestamptz(3)
+  promotionStartedAt      DateTime?                   @map("promotion_started_at") @db.Timestamptz(3)
+  promotionLeaseExpiresAt DateTime?                   @map("promotion_lease_expires_at") @db.Timestamptz(3)
+  promotionCompletedAt    DateTime?                   @map("promotion_completed_at") @db.Timestamptz(3)
+  promotionAttemptCount   Int                         @default(0) @map("promotion_attempt_count")
+  createdAt               DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  draft         IngestionDraft   @relation(fields: [draftId], references: [id], onDelete: Cascade)
-  reviewedBy    User?            @relation("IngestionAssetReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
-  promotedMedia Media?           @relation("IngestionPromotedMedia", fields: [promotedMediaId], references: [id], onDelete: Restrict)
-  audits        IngestionAudit[]
+  draft               IngestionDraft      @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  reviewedBy          User?               @relation("IngestionAssetReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  promotedMedia       Media?              @relation("IngestionPromotedMedia", fields: [promotedMediaId], references: [id], onDelete: Restrict)
+  promotionCredential AgentCredential?    @relation("IngestionAssetPromotionCredential", fields: [promotionCredentialId], references: [id], onDelete: SetNull)
+  audits              IngestionAudit[]
+  notifications       AdminNotification[]
 
   @@unique([draftId, normalizedUrl])
   @@unique([draftId, fileHash])
@@ -1194,6 +1223,8 @@ model IngestionAsset {
   @@index([fileHash])
   @@index([perceptualHash])
   @@index([authorization, status])
+  @@index([status, promotionLeaseExpiresAt])
+  @@index([promotionCredentialId, status])
   @@map("ingestion_assets")
 }
 
@@ -1249,6 +1280,36 @@ model IngestionAudit {
   @@index([action, createdAt(sort: Desc)])
   @@index([actorUserId, createdAt(sort: Desc)])
   @@map("ingestion_audits")
+}
+
+/// 管理员站内通知。每位管理员独立保存已读状态，dedupeKey 防止重复告警。
+model AdminNotification {
+  id            String                    @id @default(cuid())
+  recipientId   String                    @map("recipient_id")
+  type          AdminNotificationType
+  severity      AdminNotificationSeverity @default(INFO)
+  title         String
+  message       String
+  dedupeKey     String                    @map("dedupe_key")
+  draftId       String?                   @map("draft_id")
+  assetId       String?                   @map("asset_id")
+  sourceId      String?                   @map("source_id")
+  publicationId String?                   @map("publication_id")
+  actionUrl     String?                   @map("action_url")
+  metadata      Json?
+  readAt        DateTime?                 @map("read_at") @db.Timestamptz(3)
+  createdAt     DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  recipient   User                  @relation("AdminNotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  draft       IngestionDraft?       @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  asset       IngestionAsset?       @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  source      IngestionSource?      @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  publication IngestionPublication? @relation(fields: [publicationId], references: [id], onDelete: Cascade)
+
+  @@unique([recipientId, dedupeKey])
+  @@index([recipientId, readAt, createdAt(sort: Desc)])
+  @@index([type, createdAt(sort: Desc)])
+  @@map("admin_notifications")
 }
 
 /// 相册集
